@@ -1,0 +1,830 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SFWMD water map</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://js.arcgis.com/4.31/esri/themes/light/main.css">
+<style>
+:root{color-scheme:light dark;
+  --bg:light-dark(#ffffff,#0e1419);--panel:light-dark(#ffffff,#141c23);--ink:light-dark(#101418,#e8edf2);
+  --mute:light-dark(#5b6670,#93a1ad);--line:light-dark(#e3e7eb,#25313b);--soft:light-dark(#f3f5f7,#1a242d);
+  --water:#0a74da;--high:#1f6fd1;--low:#e0782f;--key:#ffd84a;--flow:#19c3d6;--rain:#4d8df7}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Manrope,system-ui,sans-serif;overflow:hidden}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--water);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+#app{display:grid;grid-template-rows:auto 1fr;height:100%}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--panel);z-index:3}
+header h1{font-size:19px;line-height:1.1;margin:0;font-weight:800;letter-spacing:-.01em}
+#status{font-size:13px;color:var(--mute)}
+#status b{color:var(--ink)}
+.tools{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-inline-start:auto}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button{border:0;background:transparent;padding:0 12px;height:38px;font-weight:600}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.btn{border:1px solid var(--line);background:var(--panel);border-radius:10px;height:38px;padding:0 12px;font-weight:600}
+.btn.primary{background:var(--water);border-color:var(--water);color:#fff}
+#when{height:38px;border:1px solid var(--line);border-radius:10px;padding:0 10px;background:var(--panel);font-size:16px}
+</style>
+<div id="app">
+<header>
+  <div>
+    <h1>SFWMD water — Lake O, EAA &amp; STAs</h1>
+    <div id="status">Loading stations…</div>
+  </div>
+  <div class="tools">
+    <div class="seg" role="group" aria-label="Step time">
+      <button id="bDay" title="Back 1 day">−1d</button><button id="bHr" title="Back 1 hour">−1h</button>
+      <button id="fHr" title="Forward 1 hour">+1h</button><button id="fDay" title="Forward 1 day">+1d</button>
+    </div>
+    <input id="when" type="datetime-local" aria-label="Query date and time">
+    <button class="btn" id="play" aria-pressed="false">▶ Play</button>
+    <button class="btn primary" id="now">Now</button>
+    <div class="seg" role="group" aria-label="View">
+      <button id="v2d" aria-pressed="true">2D</button><button id="v3d" aria-pressed="false">3D</button>
+    </div>
+  </div>
+</header>
+
+<style>
+#main{display:grid;grid-template-columns:minmax(0,1fr) 420px;min-height:0}
+#mapWrap{position:relative;min-height:0}
+#view{position:absolute;inset:0}
+#flow{position:absolute;inset:0;pointer-events:none;z-index:1}
+#legend{position:absolute;left:12px;bottom:92px;z-index:2;background:color-mix(in srgb,var(--panel) 92%,transparent);border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:13px;display:grid;gap:6px;max-width:260px}
+#legend .row{display:flex;align-items:center;gap:8px}
+#legend i{display:inline-block;width:12px;height:12px;border-radius:50%;flex:none}
+#legend .bar{height:8px;border-radius:4px;flex:1;background:linear-gradient(90deg,var(--low),#d9dde1,var(--high))}
+#scrub{position:absolute;left:12px;right:12px;bottom:24px;z-index:2;display:flex;gap:12px;align-items:flex-start;background:rgba(11,22,32,.88);border:1px solid #23384a;border-radius:12px;padding:8px 14px 4px}
+#scrub button{flex:none;width:40px;height:40px;border-radius:50%;border:0;background:var(--key);color:#101418;font-weight:800}
+#scrub .rail{flex:1;position:relative}
+#slider{width:100%;accent-color:var(--key);height:24px;margin:0}
+#ticks{position:relative;height:16px;font-size:11px;color:#9fb3c4}
+#ticks span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+#demo{position:absolute;top:12px;left:12px;z-index:2;background:var(--key);color:#101418;font-weight:700;font-size:13px;border-radius:8px;padding:6px 10px;display:none}
+aside{border-inline-start:1px solid var(--line);background:var(--panel);display:grid;grid-template-rows:auto 1fr;min-height:0}
+.tabs{display:flex;border-bottom:1px solid var(--line)}
+.tabs button{flex:1;border:0;background:none;height:46px;font-weight:700;color:var(--mute);border-bottom:3px solid transparent}
+.tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--water)}
+.pane{overflow:auto;padding:16px;display:none}
+.pane.on{display:block}
+@media(max-width:900px){
+  #main{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) 46vh}
+  aside{border-inline-start:0;border-top:1px solid var(--line)}
+  #legend{display:none}
+}
+</style>
+<div id="main">
+  <div id="mapWrap">
+    <div id="view"></div>
+    <canvas id="flow"></canvas>
+    <div id="scrub"><button id="play2" aria-label="Play the last 7 days">▶</button>
+      <div class="rail"><input id="slider" type="range" min="0" max="168" step="1" value="168" aria-label="Time in the last 7 days"><div id="ticks"></div></div></div>
+    <div id="demo">Sample data — add your layer URL to show SFWMD data</div>
+    <div id="legend">
+      <div class="row"><span>Stage vs same time last year</span></div>
+      <div class="row"><small>Lower</small><span class="bar"></span><small>Higher</small></div>
+      <div class="row"><i style="background:var(--flow)"></i>Flow — particles move with the water, faster = more cfs</div>
+      <div class="row"><i style="background:var(--key);border-radius:2px;height:4px;width:20px"></i>Yellow particles = over 2,000 cfs</div>
+      <div class="row"><i style="background:var(--rain);border-radius:3px"></i>Rain gauge — size = last 24 h</div>
+    </div>
+  </div>
+
+  <aside>
+    <div class="tabs" role="tablist">
+      <button role="tab" aria-selected="true" data-p="pStations">Stations</button>
+      <button role="tab" aria-selected="false" data-p="pRain">Rainfall</button>
+      <button role="tab" aria-selected="false" data-p="pLayers">Map</button>
+    </div>
+
+<style>
+h2{font-size:22px;line-height:1.1;margin:0 0 4px;font-weight:800}
+h3{font-size:15px;margin:18px 0 8px;font-weight:700}
+.sub{color:var(--mute);font-size:13px;margin:0 0 12px}
+.list{display:grid;gap:2px}
+.item{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:10px;align-items:center;padding:9px 10px;border-radius:10px;border:0;background:none;text-align:start;width:100%}
+.item:hover{background:var(--soft)}
+.item small{display:block;color:var(--mute);font-size:12px}
+.num{font-variant-numeric:tabular-nums;font-weight:700;text-align:end}
+.chg{font-size:12px;font-weight:700;padding:2px 6px;border-radius:6px;white-space:nowrap}
+.up{color:var(--high);background:color-mix(in srgb,var(--high) 12%,transparent)}
+.dn{color:var(--low);background:color-mix(in srgb,var(--low) 14%,transparent)}
+.flat{color:var(--mute);background:var(--soft)}
+.card{border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+.big{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.big .v{font-size:36px;font-weight:800;line-height:1;background:var(--key);color:#101418;padding:4px 8px;border-radius:8px}
+.big .u{color:var(--mute);font-weight:600}
+.cmp{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}
+.cmp div{background:var(--soft);border-radius:10px;padding:8px}
+.cmp b{display:block;font-size:17px;font-variant-numeric:tabular-nums}
+.cmp small{color:var(--mute);font-size:12px;display:block}
+.range{margin-top:12px;font-size:13px}
+.track{position:relative;height:10px;border-radius:5px;background:linear-gradient(90deg,var(--low),#d9dde1,var(--high));margin:6px 0 4px}
+.track span{position:absolute;top:-4px;width:4px;height:18px;border-radius:2px;background:var(--ink);transform:translateX(-2px)}
+.ends{display:flex;justify-content:space-between;color:var(--mute);font-size:12px}
+.chart{position:relative;height:210px;margin-top:10px}
+.back{border:0;background:none;color:var(--water);font-weight:700;padding:0;margin-bottom:10px;height:32px}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chips button{border:1px solid var(--line);background:none;border-radius:999px;height:32px;padding:0 12px;font-size:13px;font-weight:600}
+.chips button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.search{width:100%;height:42px;border:1px solid var(--line);border-radius:10px;padding:0 12px;background:var(--panel);font-size:16px;margin-bottom:10px}
+</style>
+    <section class="pane on" id="pStations"></section>
+
+<style>
+.kpis{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.kpi{border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.kpi b{display:block;font-size:26px;font-weight:800;line-height:1.1;font-variant-numeric:tabular-nums}
+.kpi small{color:var(--mute);font-size:12px}
+.kpi.key b{background:var(--key);color:#101418;display:inline-block;padding:0 6px;border-radius:6px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:7px 6px;border-bottom:1px solid var(--line);text-align:end;font-variant-numeric:tabular-nums;white-space:nowrap}
+th:first-child,td:first-child{text-align:start}
+th{font-weight:700;color:var(--mute);cursor:pointer;user-select:none}
+.scroll{overflow-x:auto}
+.tops{display:grid;gap:6px}
+.tops div{display:grid;grid-template-columns:7em minmax(0,1fr) 3.5em;gap:8px;align-items:center;font-size:13px}
+.tops i{display:block;height:10px;border-radius:5px;background:var(--rain)}
+</style>
+    <section class="pane" id="pRain"><p class="sub">Loading rainfall…</p></section>
+
+<style>
+.opt{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
+.opt input[type=checkbox]{width:22px;height:22px;accent-color:var(--water)}
+.opt input[type=range]{width:160px;accent-color:var(--water)}
+.opt select{height:38px;border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:0 8px;font-size:16px}
+</style>
+    <section class="pane" id="pLayers">
+      <div class="opt"><label for="lStage">Stage (water level)</label><input type="checkbox" id="lStage" checked></div>
+      <div class="opt"><label for="lFlow">Flow stations</label><input type="checkbox" id="lFlow" checked></div>
+      <div class="opt"><label for="lRain">Rain gauges</label><input type="checkbox" id="lRain" checked></div>
+      <div class="opt"><label for="lCanals">Canals</label><input type="checkbox" id="lCanals" checked></div>
+      <div class="opt"><label for="lParticles">Animated flow</label><input type="checkbox" id="lParticles" checked></div>
+      <div class="opt"><label for="lLabels">Value labels</label><input type="checkbox" id="lLabels" checked></div>
+      <div class="opt"><label for="speed">Flow animation speed</label><input type="range" id="speed" min="0.2" max="3" step="0.1" value="1"></div>
+      <div class="opt"><label for="exag">3D column height</label><input type="range" id="exag" min="0.3" max="3" step="0.1" value="1"></div>
+      <div class="opt"><label for="basemap">Basemap</label>
+        <select id="basemap"><option value="dark-gray-vector">Dark</option><option value="gray-vector">Light gray</option><option value="hybrid">Satellite</option><option value="topo-vector">Topographic</option></select></div>
+      <p class="sub" style="margin-top:14px">Flow direction: positive flow moves particles in the canal's downstream (digitized) direction; negative flow reverses them. Canals with no flow station nearby don't animate.</p>
+    </section>
+  </aside>
+</div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script src="https://js.arcgis.com/4.31/"></script>
+<script>
+{
+/* ───────────── Settings ───────────── */
+const CONFIG = {
+  // Paste the Stations layer URL the notebook prints, e.g.
+  // "https://services.arcgis.com/XXXX/arcgis/rest/services/SFWMD_Hydro_Map_Public/FeatureServer/0"
+  // Leave empty to run with sample data.
+  stationsUrl: "https://services8.arcgis.com/Dcm7QryugoukGNC3/arcgis/rest/services/SFWMD_Hydro_Map_Public/FeatureServer/0",
+  apiKey: "",            // only if the layer isn't shared publicly
+  canalsUrl: "https://geoweb.sfwmd.gov/agsext1/rest/services/WaterManagementSystem/Canals/MapServer/0",
+  bbox: [-81.20, 26.25, -80.25, 27.25],
+  refreshMin: 5,         // reload live values this often
+  hourlyKeepDays: 45     // must match the notebook; older dates use daily means
+};
+const DEMO = !CONFIG.stationsUrl;
+
+/* ───────────── Small helpers ───────────── */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const HOUR = 3600e3, DAY = 24 * HOUR;
+const floorHour = t => Math.floor(t / HOUR) * HOUR;
+const minusMonths = (t, n) => { const d = new Date(t); const day = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() - n); d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())); return +d; };
+const minusYears = (t, n) => { const d = new Date(t); const m = d.getMonth(); d.setFullYear(d.getFullYear() - n); if (d.getMonth() !== m) d.setDate(0); return +d; };
+const sqlTs = t => `timestamp '${new Date(t).toISOString().slice(0, 19).replace("T", " ")}'`;
+const dayKey = t => new Date(t).toISOString().slice(0, 10);          // daily rows store noon UTC
+const localDayKey = t => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; };
+const fmtDT = t => new Date(t).toLocaleString([], {month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit"});
+const fmtD = t => new Date(t).toLocaleDateString([], {month: "short", day: "numeric", year: "numeric"});
+const fmtDayKey = k => new Date(k + "T12:00:00Z").toLocaleDateString([], {month: "short", day: "numeric", year: "numeric", timeZone: "UTC"});
+const UNIT = {stage: "ft", flow: "cfs", rain: "in"};
+function fv(v, kind) {
+  if (v == null || isNaN(v)) return "—";
+  if (kind === "flow") return Math.round(v).toLocaleString();
+  return (+v).toFixed(2);
+}
+function chg(d, kind) {
+  if (d == null || isNaN(d)) return `<span class="chg flat">—</span>`;
+  const tiny = kind === "flow" ? 5 : 0.01;
+  const cls = Math.abs(d) < tiny ? "flat" : d > 0 ? "up" : "dn";
+  const s = (d > 0 ? "+" : "") + (kind === "flow" ? Math.round(d).toLocaleString() : d.toFixed(2));
+  return `<span class="chg ${cls}">${s}</span>`;
+}
+const toLocalInput = t => { const d = new Date(t - new Date(t).getTimezoneOffset() * 6e4); return d.toISOString().slice(0, 16); };
+
+/* ───────────── Data: hosted layer ───────────── */
+const URLS = DEMO ? {} : {
+  st: CONFIG.stationsUrl.replace(/\/+$/, ""),
+  hr: CONFIG.stationsUrl.replace(/\/+$/, "").replace(/\/\d+$/, "/1"),
+  dy: CONFIG.stationsUrl.replace(/\/+$/, "").replace(/\/\d+$/, "/2")
+};
+async function query(url, params) {
+  const out = []; let offset = 0;
+  for (;;) {
+    const p = new URLSearchParams({f: "json", outFields: "*", returnGeometry: "false", resultOffset: offset, resultRecordCount: 4000, ...params});
+    if (CONFIG.apiKey) p.set("token", CONFIG.apiKey);
+    const r = await fetch(url + "/query", {method: "POST", body: p});
+    const j = await r.json();
+    if (j.error) throw new Error(j.error.message || "query failed");
+    for (const f of j.features || []) out.push(f.geometry ? {...f.attributes, x: f.geometry.x, y: f.geometry.y} : f.attributes);
+    if (!j.exceededTransferLimit || !(j.features || []).length) break;
+    offset += j.features.length;
+  }
+  return out;
+}
+const inList = arr => arr.map(s => `'${String(s).replace(/'/g, "''")}'`).join(",");
+
+const LIVE = {
+  stations: () => query(URLS.st, {where: "1=1", returnGeometry: "true", outSR: 4326}),
+  async hourlyAt(t, series) {
+    const h = floorHour(t);
+    let where = `t >= ${sqlTs(h - HOUR)} AND t <= ${sqlTs(h + HOUR)}`;
+    if (series) where += ` AND series IN (${inList(series)})`;
+    const rows = await query(URLS.hr, {where, outFields: "series,t,v"});
+    const best = {};
+    for (const r of rows) { const d = Math.abs(r.t - h); if (!best[r.series] || d < best[r.series].d) best[r.series] = {d, v: r.v}; }
+    return Object.fromEntries(Object.entries(best).map(([k, o]) => [k, o.v]));
+  },
+  hourly: (series, from, to) => query(URLS.hr, {where: `series IN (${inList(series)}) AND t >= ${sqlTs(from)} AND t <= ${sqlTs(to)}`, outFields: "series,t,v", orderByFields: "t"}),
+  daily(where, from, to) {
+    let w = `d >= ${sqlTs(from)} AND d <= ${sqlTs(to)}`;
+    if (where) w += " AND " + where;
+    return query(URLS.dy, {where: w, outFields: "series,site,kind,d,v_mean,v_min,v_max,v_sum", orderByFields: "d"});
+  }
+};
+
+/* ───────────── Data: sample generator (demo only) ───────────── */
+const SAMPLE_SITES = [
+  ["L001", 27.137, -80.789, "Lake Okeechobee north", ["S"], 1], ["L005", 26.958, -80.972, "Lake Okeechobee west", ["S"], 1],
+  ["L006", 26.822, -80.783, "Lake Okeechobee south", ["S"], 1], ["LZ40", 26.903, -80.789, "Lake Okeechobee center", ["S", "R"], 1],
+  ["S308", 26.985, -80.621, "Port Mayaca lock & spillway", ["H", "T", "Q", "R"], 0], ["S77", 26.839, -81.085, "Moore Haven lock & spillway", ["H", "T", "Q", "R"], 0],
+  ["S352", 26.874, -80.633, "West Palm Beach Canal at Canal Point", ["H", "T", "Q"], 0], ["S351", 26.694, -80.713, "NNR / Hillsboro at South Bay", ["H", "T", "Q", "R"], 0],
+  ["S354", 26.699, -80.811, "Miami Canal at Lake Harbor", ["H", "T", "Q"], 0], ["S5A", 26.685, -80.375, "WPB Canal pump station (20-Mile Bend)", ["H", "T", "Q", "R"], 0],
+  ["S6", 26.471, -80.446, "Hillsboro Canal pump station", ["H", "T", "Q", "R"], 0], ["S7", 26.367, -80.609, "NNR Canal pump station", ["H", "T", "Q", "R"], 0],
+  ["S8", 26.332, -80.777, "Miami Canal pump station", ["H", "T", "Q", "R"], 0], ["BELLEGL", 26.661, -80.630, "Belle Glade", ["R"], 0],
+  ["CLEWISTN", 26.752, -80.933, "Clewiston", ["R"], 0], ["PAHOKEE", 26.823, -80.664, "Pahokee", ["R"], 0]
+];
+const SAMPLE_PATHS = [["S352", "S5A"], ["S351", "S6"], ["S351", "S7"], ["S354", "S8"]];
+function hash(n) { n = Math.imul(n ^ 0x9e3779b9, 0x85ebca6b); n ^= n >>> 13; n = Math.imul(n, 0xc2b2ae35); return ((n ^ (n >>> 16)) >>> 0) / 4294967296; }
+function seedOf(s) { let h = 7; for (const c of s) h = Math.imul(h, 31) + c.charCodeAt(0) | 0; return h; }
+function rainHour(seed, h) {             // storms: clustered, wetter in summer
+  const day = Math.floor(h / 24), mo = new Date(h * HOUR).getMonth();
+  const wet = mo >= 4 && mo <= 9 ? 0.45 : 0.12;
+  if (hash(day * 977 + (seed & 7)) > wet) return 0;
+  const peak = 13 + Math.floor(hash(day * 31) * 6), hr = (h % 24 + 24) % 24;
+  const x = Math.max(0, 1 - Math.abs(hr - peak) / 3) * hash(day * 13 + seed) * 1.1;
+  return x * hash(h * 7 + seed) > 0.05 ? +(x * hash(h * 7 + seed)).toFixed(2) : 0;
+}
+function sampleValue(series, t) {
+  const [site, suf] = series.split("-"), seed = seedOf(site), h = Math.floor(t / HOUR);
+  const yr = Math.sin((t / DAY - 150) / 365.25 * 2 * Math.PI), wobble = Math.sin(t / DAY / 9 + seed) * 0.25 + Math.sin(t / HOUR / 5 + seed) * 0.03;
+  const lake = 13.2 + yr * 1.4 + Math.sin(t / DAY / 40) * 0.4;
+  if (suf === "R") return rainHour(seed, h);
+  if (suf === "S") return +(lake + (seed % 5) * 0.02 + wobble * 0.3).toFixed(2);
+  if (suf === "H") return +((site.startsWith("S3") || site === "S77" ? lake : 11.2 + yr * 0.6) + wobble).toFixed(2);
+  if (suf === "T") return +((site.startsWith("S3") || site === "S77" ? 11 + yr * 0.5 : 9.1 + yr * 0.4) + wobble * 0.8).toFixed(2);
+  if (suf === "Q") {
+    const pump = Math.max(0, Math.sin(t / DAY / 6 + seed) + yr * 0.6 + 0.2);
+    const sign = site === "S77" && Math.sin(t / DAY / 20) < -0.7 ? -1 : 1;
+    return Math.round(sign * pump * (site.startsWith("S5") || site.startsWith("S6") || site.startsWith("S7") || site.startsWith("S8") ? 2200 : 1400));
+  }
+  return null;
+}
+const SAMPLE = {
+  series: SAMPLE_SITES.flatMap(([site, y, x, descr, sufs, lake]) => sufs.map(s => ({site, y, x, descr, lake, series: `${site}-${s}`, kind: s === "R" ? "rain" : s === "Q" ? "flow" : "stage", agency: "SFWMD"}))),
+  async stations() {
+    const now = floorHour(Date.now()) + 45 * 6e4;
+    return this.series.map(s => {
+      const v = sampleValue(s.series, now), o = {...s, cur_val: v, cur_time: now, unit: UNIT[s.kind],
+        label: s.kind === "rain" ? "Rainfall" : s.kind === "flow" ? "Flow" : s.series.endsWith("-H") ? "Headwater stage" : s.series.endsWith("-T") ? "Tailwater stage" : "Stage"};
+      if (s.kind === "rain") {
+        const sum = (a, b) => { let x = 0; for (let t = a; t < b; t += HOUR) x += sampleValue(s.series, t); return +x.toFixed(2); };
+        const mid = new Date(now); mid.setHours(0, 0, 0, 0);
+        o.rain_today = sum(+mid, now); o.rain_24h = sum(now - DAY, now);
+      } else {
+        o.val_24h = sampleValue(s.series, now - DAY); o.val_1m = sampleValue(s.series, minusMonths(now, 1)); o.val_1y = sampleValue(s.series, minusYears(now, 1));
+        o.chg_24h = v - o.val_24h; o.chg_1y = v - o.val_1y;
+      }
+      return o;
+    });
+  },
+  async hourlyAt(t, series) { const h = floorHour(t); return Object.fromEntries((series || this.series.map(s => s.series)).map(n => [n, sampleValue(n, h)])); },
+  async hourly(series, from, to) {
+    const out = [];
+    for (const n of series) for (let t = floorHour(from); t <= to; t += HOUR) out.push({series: n, t, v: sampleValue(n, t)});
+    return out;
+  },
+  async daily(where, from, to) {
+    const want = where && where.includes("kind = 'rain'") ? this.series.filter(s => s.kind === "rain") :
+      where ? this.series.filter(s => where.includes(`'${s.series}'`)) : this.series;
+    const out = [];
+    for (const s of want) for (let d = Math.floor(from / DAY) * DAY; d <= to; d += DAY) {
+      const vals = []; for (let h = 0; h < 24; h += s.kind === "rain" ? 1 : 3) vals.push(sampleValue(s.series, d + h * HOUR + 5 * HOUR));
+      const sum = vals.reduce((a, b) => a + b, 0);
+      out.push({series: s.series, site: s.site, kind: s.kind, d: d + 12 * HOUR, v_mean: sum / vals.length, v_min: Math.min(...vals), v_max: Math.max(...vals), v_sum: s.kind === "rain" ? sum : null});
+    }
+    return out;
+  }
+};
+const DATA = DEMO ? SAMPLE : LIVE;
+// Value at a moment: the hourly table while it covers that time, else that day's mean.
+async function valuesAt(t, series) {
+  let v = {};
+  if (Date.now() - t < CONFIG.hourlyKeepDays * DAY) v = await DATA.hourlyAt(t, series);
+  const missing = (series || null);
+  if (!Object.keys(v).length || (missing && missing.some(n => !(n in v)))) {
+    const where = series ? `series IN (${inList(series)})` : null;
+    for (const r of await DATA.daily(where, t - DAY, t + DAY))
+      if (dayKey(r.d) === localDayKey(t) && !(r.series in v)) v[r.series] = r.kind === "rain" ? r.v_sum : r.v_mean;
+  }
+  return v;
+}
+
+/* ───────────── App state ───────────── */
+const S = {
+  stations: [], bySite: new Map(), bySeries: new Map(), when: null, live: true, values: {}, values1y: {}, rain24: {},
+  selected: null, view3d: false, playing: null, show: {stage: true, flow: true, rain: true, labels: true, particles: true},
+  speed: 1, exag: 1, rainDaily: null, rainFocus: false
+};
+
+require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView", "esri/layers/GraphicsLayer",
+         "esri/layers/FeatureLayer", "esri/Graphic", "esri/geometry/Point", "esri/geometry/Extent", "esri/core/reactiveUtils"],
+(esriConfig, EsriMap, MapView, SceneView, GraphicsLayer, FeatureLayer, Graphic, Point, Extent, reactiveUtils) => {
+  if (CONFIG.apiKey) esriConfig.apiKey = CONFIG.apiKey;
+  if (DEMO) $("#demo").style.display = "block";
+
+  const canals = new FeatureLayer({url: CONFIG.canalsUrl, definitionExpression: "HYDRO_ORDER = 'PRIMARY'", outFields: ["NAME"], title: "Canals",
+    renderer: {type: "simple", symbol: {type: "simple-line", color: [25, 160, 230, 0.75], width: 1.6}}, popupEnabled: false});
+  const points = new GraphicsLayer({title: "Stations", elevationInfo: {mode: "relative-to-ground"}});
+  const labels = new GraphicsLayer({title: "Labels", elevationInfo: {mode: "relative-to-ground"}});
+  const map = new EsriMap({basemap: "dark-gray-vector", ground: "world-elevation", layers: [canals, points, labels]});
+  const home = new Extent({xmin: CONFIG.bbox[0], ymin: CONFIG.bbox[1], xmax: CONFIG.bbox[2], ymax: CONFIG.bbox[3], spatialReference: {wkid: 4326}});
+  const FLOW = {paths: [], dirty: true, canvas: $("#flow"), last: performance.now()};
+  let view = makeView(false);
+
+  function makeView(is3d) {
+    const opts = {container: "view", map, constraints: is3d ? {} : {minZoom: 7}, ui: {components: ["zoom", "compass", "attribution"]},
+      popupEnabled: false, highlightOptions: {color: "#ffd84a"}};
+    const v = is3d ? new SceneView({...opts, camera: {position: {longitude: -80.72, latitude: 25.55, z: 70000}, tilt: 58, heading: 0},
+      environment: {lighting: {type: "virtual"}, atmosphereEnabled: true}}) : new MapView({...opts, extent: home});
+    v.on("click", async e => {
+      const hit = await v.hitTest(e, {include: [points]});
+      const g = hit.results.find(r => r.graphic?.attributes?.site);
+      if (g) selectSite(g.graphic.attributes.site);
+    });
+    reactiveUtils.watch(() => [v.stationary, v.extent], () => FLOW.dirty = true);
+    reactiveUtils.watch(() => Math.round(v.zoom || 0), () => drawPoints());
+    return v;
+  }
+  function switchView(is3d) {
+    if (S.view3d === is3d) return;
+    S.view3d = is3d;
+    const vp = view.viewpoint.clone();
+    view.container = null; view.destroy();
+    view = makeView(is3d);
+    if (!is3d) view.when(() => view.goTo(vp, {animate: false}).catch(() => {}));
+    $("#v2d").setAttribute("aria-pressed", !is3d); $("#v3d").setAttribute("aria-pressed", is3d);
+    drawPoints(); FLOW.dirty = true;
+  }
+
+  /* ── colors ── */
+  const LOW = [224, 120, 47], MID = [217, 221, 225], HIGH = [31, 111, 209];
+  function diverge(d, span) {
+    if (d == null || isNaN(d)) return [160, 170, 180];
+    const k = Math.max(-1, Math.min(1, d / span)), a = k < 0 ? LOW : HIGH, w = Math.abs(k);
+    return MID.map((m, i) => Math.round(m + (a[i] - m) * w));
+  }
+  const rainColor = v => v >= 2 ? [26, 58, 170] : v >= 1 ? [44, 96, 222] : v >= 0.25 ? [77, 141, 247] : v > 0 ? [140, 185, 250] : [150, 165, 180];
+
+  /* ── value at the current query time ── */
+  function valueOf(s) {
+    if (s.kind === "rain") return S.live ? s.rain_24h : S.rain24[s.series];
+    return S.live ? s.cur_val : S.values[s.series];
+  }
+  function change1y(s) {
+    if (S.live) return s.chg_1y;
+    const a = S.values[s.series], b = S.values1y[s.series];
+    return a != null && b != null ? a - b : null;
+  }
+
+  /* ── draw station symbols (2D markers or 3D columns) ── */
+  function drawPoints() {
+    points.removeAll(); labels.removeAll();
+    const zoom = view.zoom || 9, gs = [], ls = [];
+    for (const [site, list] of S.bySite) {
+      list.forEach((s, i) => {
+        if (!S.show[s.kind] || (S.rainFocus && s.kind !== "rain")) return;
+        const v = valueOf(s);
+        const off = (i - (list.length - 1) / 2) * (S.view3d ? 0.0045 : 0);
+        const geom = new Point({longitude: s.x + off, latitude: s.y});
+        let sym;
+        if (S.view3d) {
+          const h = s.kind === "stage" ? Math.max(200, (v ?? 0) * 260) : s.kind === "flow" ? Math.max(150, Math.sqrt(Math.abs(v ?? 0)) * 70) : Math.max(120, (v ?? 0) * 2500);
+          const color = s.kind === "stage" ? diverge(change1y(s), 1) : s.kind === "flow" ? [25, 195, 214] : rainColor(v ?? 0);
+          sym = {type: "point-3d", symbolLayers: [{type: "object", resource: {primitive: s.kind === "flow" ? "cone" : s.kind === "rain" ? "cube" : "cylinder"},
+            width: s.kind === "rain" ? 500 : 420, depth: s.kind === "rain" ? 500 : 420, height: h * S.exag, anchor: "bottom", material: {color}}]};
+        } else if (s.kind === "stage") {
+          sym = {type: "simple-marker", style: "circle", size: s.series.endsWith("-T") ? 9 : 12, color: diverge(change1y(s), 1), outline: {color: [16, 20, 24], width: 1.2}};
+        } else if (s.kind === "flow") {
+          sym = {type: "simple-marker", style: "diamond", size: 8 + Math.min(14, Math.sqrt(Math.abs(v ?? 0)) / 4), color: [25, 195, 214], outline: {color: [16, 20, 24], width: 1}};
+        } else {
+          sym = {type: "simple-marker", style: "square", size: (S.rainFocus ? 10 : 7) + Math.min(S.rainFocus ? 22 : 16, (v ?? 0) * (S.rainFocus ? 14 : 8)), color: rainColor(v ?? 0), outline: {color: [255, 255, 255], width: 1}};
+        }
+        gs.push(new Graphic({geometry: geom, symbol: sym, attributes: {site, series: s.series}}));
+      });
+      const head = S.rainFocus ? list.find(s => s.kind === "rain") : list.find(s => s.kind === "stage" && S.show.stage && !s.series.endsWith("-T")) || list.find(s => S.show[s.kind]);
+      if (S.show.labels && head && zoom >= (S.bySite.size > 80 ? 11 : 9)) {
+        const v = valueOf(head);
+        ls.push(new Graphic({geometry: new Point({longitude: head.x, latitude: head.y, z: S.view3d ? 0 : undefined}),
+          symbol: S.view3d ? {type: "point-3d", symbolLayers: [{type: "text", text: `${site}  ${fv(v, head.kind)}`, size: 10, material: {color: "white"}, halo: {color: [16, 20, 24], size: 1}}],
+            verticalOffset: {screenLength: 60, maxWorldLength: 8000}, callout: {type: "line", size: 0.6, color: [255, 255, 255, 0.6]}} :
+          {type: "text", text: `${site} ${fv(v, head.kind)}`, color: "white", haloColor: [16, 20, 24], haloSize: 1.4, font: {size: 10, weight: "bold", family: "sans-serif"}, yoffset: 11}}));
+      }
+    }
+    points.addMany(gs); labels.addMany(ls);
+  }
+
+  /* ───────────── Animated flow (canvas overlay, works in 2D and 3D) ───────────── */
+  async function loadCanals() {
+    let lines = [];
+    try {
+      const fs = await canals.queryFeatures({where: "HYDRO_ORDER = 'PRIMARY'", geometry: home, outSpatialReference: {wkid: 4326},
+        returnGeometry: true, maxAllowableOffset: 0.0004, outFields: ["NAME"], num: 4000});
+      for (const f of fs.features) for (const p of f.geometry.paths) if (p.length > 1) lines.push({name: f.attributes.NAME, pts: p});
+    } catch (e) { console.warn("Canals unavailable", e); }
+    if (!lines.length && DEMO) {             // fallback straight paths between sample structures
+      const at = id => SAMPLE_SITES.find(s => s[0] === id);
+      lines = SAMPLE_PATHS.map(([a, b]) => { const A = at(a), B = at(b); return {name: `${a}→${b}`, pts: [[A[2], A[1]], [B[2], B[1]]]}; });
+    }
+    assignPaths(lines);
+  }
+  function distToPath(x, y, pts) {
+    const kx = Math.cos(y * Math.PI / 180); let best = Infinity;
+    for (let i = 1; i < pts.length; i++) {
+      const [ax, ay] = pts[i - 1], [bx, by] = pts[i];
+      const dx = (bx - ax) * kx, dy = by - ay, px = (x - ax) * kx, py = y - ay, L = dx * dx + dy * dy;
+      const t = L ? Math.max(0, Math.min(1, (px * dx + py * dy) / L)) : 0;
+      best = Math.min(best, Math.hypot(px - t * dx, py - t * dy));
+    }
+    return best;
+  }
+  function assignPaths(lines) {
+    const flows = S.stations.filter(s => s.kind === "flow");
+    FLOW.paths = [];
+    for (const ln of lines) {
+      let best = null, bd = 0.025;                        // ~2.5 km; district structures (S-, G-) win
+      const rank = f => /^(S|G)\d/i.test(f.site) ? 0 : 1;
+      for (const f of flows) { const d = distToPath(f.x, f.y, ln.pts); if (d < 0.025 && (!best || rank(f) < rank(best) || (rank(f) === rank(best) && d < bd))) { bd = d; best = f; } }
+      if (!best) continue;
+      const kx = Math.cos(ln.pts[0][1] * Math.PI / 180), cum = [0];
+      for (let i = 1; i < ln.pts.length; i++) cum.push(cum[i - 1] + Math.hypot((ln.pts[i][0] - ln.pts[i - 1][0]) * kx, ln.pts[i][1] - ln.pts[i - 1][1]) * 111);
+      const len = cum[cum.length - 1];
+      if (len < 0.2) continue;
+      FLOW.paths.push({series: best.series, pts: ln.pts, cum, len, screen: null,
+        parts: Array.from({length: Math.max(3, Math.round(len * 1.6))}, () => ({s: Math.random() * len, age: Math.random()}))});
+    }
+  }
+  function project() {
+    for (const p of FLOW.paths) {
+      p.screen = p.pts.map(([x, y]) => { const sp = view.toScreen(new Point({longitude: x, latitude: y, z: 0})); return sp ? [sp.x, sp.y] : null; });
+    }
+    FLOW.dirty = false;
+  }
+  function posAt(p, s) {
+    let i = 1; while (i < p.cum.length - 1 && p.cum[i] < s) i++;
+    const a = p.screen[i - 1], b = p.screen[i]; if (!a || !b) return null;
+    const t = (s - p.cum[i - 1]) / ((p.cum[i] - p.cum[i - 1]) || 1);
+    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+  }
+  function frame(now) {
+    const c = FLOW.canvas, ctx = c.getContext("2d"), dpr = devicePixelRatio || 1;
+    const w = c.clientWidth, h = c.clientHeight;
+    if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); FLOW.dirty = true; }
+    const dt = Math.min(0.05, (now - FLOW.last) / 1000); FLOW.last = now;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.globalCompositeOperation = "destination-out"; ctx.fillStyle = "rgba(0,0,0,0.22)"; ctx.fillRect(0, 0, w, h);
+    ctx.globalCompositeOperation = "source-over";
+    const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (S.show.particles && S.show.flow && view.ready && !reduce) {
+      if (FLOW.dirty || !view.stationary) project();
+      ctx.lineCap = "round";
+      const km = (view.scale || 5e5) / 1e5;                     // keep apparent speed similar across zooms
+      for (const p of FLOW.paths) {
+        const st = S.bySeries.get(p.series), q = (st && valueOf(st)) ?? 0;
+        if (Math.abs(q) < 1) continue;
+        const mag = Math.log10(Math.abs(q) + 1), dir = Math.sign(q);
+        const v = mag * 0.55 * km * S.speed * dir;               // km of canal per second
+        const alpha = Math.min(1, 0.35 + mag / 5), width = 1.2 + mag * 0.55;
+        ctx.strokeStyle = `rgba(${mag > 3.3 ? "255,216,74" : "25,215,235"},${alpha})`; ctx.lineWidth = width;
+        const active = Math.ceil(p.parts.length * Math.min(1, 0.3 + mag / 4));
+        ctx.beginPath();
+        for (let k = 0; k < active; k++) {
+          const pt = p.parts[k], a = posAt(p, pt.s);
+          pt.s += v * dt; if (pt.s > p.len) pt.s -= p.len; if (pt.s < 0) pt.s += p.len;
+          const b = posAt(p, pt.s);
+          if (a && b && Math.abs(a[0] - b[0]) < 40 && Math.abs(a[1] - b[1]) < 40) { ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0] + 0.01, b[1]); }
+        }
+        ctx.stroke();
+      }
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  /* ───────────── Time handling ───────────── */
+  async function setWhen(t, opts = {}) {
+    const now = Date.now();
+    t = Math.min(t, now);
+    S.when = t; S.live = now - t < 90 * 6e4;
+    $("#when").value = toLocalInput(t);
+    syncSlider();
+    if (!S.live) {
+      const tooOld = now - t > CONFIG.hourlyKeepDays * DAY;
+      if (tooOld) {                                         // beyond hourly retention: daily means
+        const rows = await DATA.daily(null, t - DAY, t + DAY);
+        S.values = {}; S.values1y = {}; S.rain24 = {};
+        for (const r of rows) if (dayKey(r.d) === localDayKey(t)) { S.values[r.series] = r.v_mean; S.rain24[r.series] = r.v_sum; }
+      } else {
+        const rain = S.stations.filter(s => s.kind === "rain").map(s => s.series);
+        const [v, v1, rr] = await Promise.all([DATA.hourlyAt(t), valuesAt(minusYears(t, 1)),
+          rain.length ? DATA.hourly(rain, t - DAY, t) : []]);
+        S.values = v; S.values1y = v1; S.rain24 = {};
+        for (const r of rr) if (r.t > t - DAY && r.t <= t) S.rain24[r.series] = (S.rain24[r.series] || 0) + (r.v || 0);
+      }
+    }
+    setStatus(); drawPoints(); renderList();
+    if (S.selected && !opts.keepPanel) selectSite(S.selected, true);
+  }
+  function setStatus() {
+    const newest = Math.max(...S.stations.map(s => s.cur_time || 0));
+    $("#status").innerHTML = S.live ? `<b>Live</b> · latest reading ${esc(fmtDT(newest))}${DEMO ? " · sample data" : ""}` :
+      `<b>Historical</b> · ${esc(fmtDT(S.when))}${CONFIG.hourlyKeepDays * DAY < Date.now() - S.when ? " (daily means)" : ""}`;
+  }
+
+  /* ───────────── Stations list ───────────── */
+  let filter = "";
+  function renderList() {
+    if (S.selected) return;
+    const rows = [...S.bySite.entries()].filter(([site, l]) => !filter || (site + " " + (l[0].descr || "")).toLowerCase().includes(filter))
+      .sort((a, b) => (b[1][0].lake ? 1 : 0) - (a[1][0].lake ? 1 : 0) || a[0].localeCompare(b[0], undefined, {numeric: true}));
+    $("#pStations").innerHTML = `
+      <h2>${S.live ? "Water right now" : "Water at " + esc(fmtDT(S.when))}</h2>
+      <p class="sub">${S.bySite.size} sites · stage in ft, flow in cfs, rain = last 24 h. Change is vs the same time last year.</p>
+      <input class="search" id="q" placeholder="Search a site, e.g. S5A or Lake" value="${esc(filter)}">
+      <div class="list">${rows.map(([site, l]) => {
+        const st = l.find(s => s.kind === "stage" && !s.series.endsWith("-T")) || l.find(s => s.kind === "stage");
+        const fl = l.find(s => s.kind === "flow"), rn = l.find(s => s.kind === "rain");
+        const main = st || fl || rn;
+        const right = fl && st ? `${fv(valueOf(fl), "flow")} cfs` : rn && !st && !fl ? "" : rn ? `${fv(valueOf(rn), "rain")}″ rain` : "";
+        return `<button class="item" data-site="${esc(site)}"><span><b>${esc(site)}</b><small>${esc(main.descr || main.label)}${right ? " · " + esc(right) : ""}</small></span>
+          <span class="num">${fv(valueOf(main), main.kind)} <small>${UNIT[main.kind]}</small></span>${main.kind === "stage" ? chg(change1y(main), "stage") : "<span></span>"}</button>`;
+      }).join("")}</div>`;
+    const q = $("#q");
+    q.oninput = () => { filter = q.value.toLowerCase(); const pos = q.selectionStart; renderList(); const n = $("#q"); n.focus(); n.setSelectionRange(pos, pos); };
+    $("#pStations").querySelectorAll(".item").forEach(b => b.onclick = () => selectSite(b.dataset.site));
+  }
+
+  /* ───────────── Site detail ───────────── */
+  const charts = {};
+  let detailRange = 30;
+  async function selectSite(site, quiet) {
+    S.selected = site; tab("pStations");
+    const list = S.bySite.get(site); if (!list) return;
+    const T = S.live ? Math.max(...list.map(s => s.cur_time || 0)) || Date.now() : S.when;
+    const p = $("#pStations");
+    if (!quiet) { p.innerHTML = `<p class="sub">Loading ${esc(site)}…</p>`; view.goTo({target: new Point({longitude: list[0].x, latitude: list[0].y}), zoom: Math.max(view.zoom || 10, 11)}, {duration: 600}).catch(() => {}); }
+    const names = list.map(s => s.series);
+    const times = {now: T, d1: T - DAY, m1: minusMonths(T, 1), y1: minusYears(T, 1)};
+    const [at, d1, m1, y1, hist, daily, histLY] = await Promise.all([
+      valuesAt(times.now, names), valuesAt(times.d1, names), valuesAt(times.m1, names), valuesAt(times.y1, names),
+      DATA.hourly(names, T - detailRange * DAY, T), DATA.daily(`series IN (${inList(names)})`, Date.now() - 760 * DAY, Date.now()),
+      DATA.hourly(names, minusYears(T, 1) - detailRange * DAY, minusYears(T, 1))]);
+    if (S.selected !== site) return;
+    const head = list[0];
+    p.innerHTML = `<button class="back" id="back">← All sites</button>
+      <h2>${esc(site)}</h2><p class="sub">${esc(head.descr || "")}${head.agency ? " · " + esc(head.agency) : ""} · ${esc(fmtDT(T))}</p>
+      <div class="chips" role="group" aria-label="Chart range">${[7, 30, 90].map(d => `<button data-r="${d}" aria-pressed="${d === detailRange}">${d} days</button>`).join("")}</div>
+      <div id="cards"></div>`;
+    $("#back").onclick = () => { S.selected = null; renderList(); };
+    p.querySelectorAll("[data-r]").forEach(b => b.onclick = () => { detailRange = +b.dataset.r; selectSite(site, true); });
+    const cards = $("#cards");
+    for (const s of list) {
+      const id = s.series.replace(/[^A-Za-z0-9]/g, "_");
+      const isRain = s.kind === "rain";
+      const rows = hist.filter(r => r.series === s.series), rowsLY = histLY.filter(r => r.series === s.series);
+      const dRows = daily.filter(r => r.series === s.series);
+      const now = isRain ? rows.filter(r => r.t > T - DAY).reduce((a, r) => a + (r.v || 0), 0) : (S.live && s.cur_val != null ? s.cur_val : at[s.series]);
+      let body;
+      if (isRain) {
+        const sumDays = n => { const k = new Set(Array.from({length: n}, (_, i) => localDayKey(T - i * DAY))); return dRows.filter(r => k.has(dayKey(r.d))).reduce((a, r) => a + (r.v_sum || 0), 0); };
+        const y0 = new Date(T).getFullYear(), ytd = dRows.filter(r => dayKey(r.d) >= `${y0}-01-01` && dayKey(r.d) <= localDayKey(T)).reduce((a, r) => a + (r.v_sum || 0), 0);
+        const lyEnd = localDayKey(minusYears(T, 1)), ly = dRows.filter(r => dayKey(r.d) >= `${y0 - 1}-01-01` && dayKey(r.d) <= lyEnd).reduce((a, r) => a + (r.v_sum || 0), 0);
+        const wet = dRows.reduce((m, r) => (r.v_sum || 0) > (m?.v_sum || 0) ? r : m, null);
+        body = `<div class="big"><span class="v">${fv(now, "rain")}</span><span class="u">in · last 24 h</span></div>
+          <div class="cmp"><div><small>7 days</small><b>${fv(sumDays(7), "rain")}″</b></div><div><small>30 days</small><b>${fv(sumDays(30), "rain")}″</b></div>
+          <div><small>Year to date</small><b>${fv(ytd, "rain")}″</b><small>${ly ? Math.round(ytd / ly * 100) + "% of last year" : ""}</small></div></div>
+          <p class="range">Wettest day in 2 years: <b>${wet ? fv(wet.v_sum, "rain") + "″ on " + esc(fmtDayKey(dayKey(wet.d))) : "—"}</b></p>`;
+      } else {
+        const hi = dRows.reduce((m, r) => r.v_max != null && (m == null || r.v_max > m.v_max) ? r : m, null);
+        const lo = dRows.reduce((m, r) => r.v_min != null && (m == null || r.v_min < m.v_min) ? r : m, null);
+        const r30 = rows.map(r => r.v).filter(v => v != null);
+        const means = dRows.map(r => r.v_mean).filter(v => v != null).sort((a, b) => a - b);
+        const pct = now != null && means.length ? Math.round(means.filter(v => v <= now).length / means.length * 100) : null;
+        const pos = hi && lo && now != null ? Math.max(0, Math.min(100, (now - lo.v_min) / ((hi.v_max - lo.v_min) || 1) * 100)) : null;
+        body = `<div class="big"><span class="v">${fv(now, s.kind)}</span><span class="u">${esc(s.unit || UNIT[s.kind])}</span>${chg(now != null && d1[s.series] != null ? now - d1[s.series] : null, s.kind)}<small class="u">vs 24 h ago</small></div>
+          <div class="cmp"><div><small>Last month, same time</small><b>${fv(m1[s.series], s.kind)}</b>${chg(now != null && m1[s.series] != null ? now - m1[s.series] : null, s.kind)}</div>
+          <div><small>Last year, same time</small><b>${fv(y1[s.series], s.kind)}</b>${chg(now != null && y1[s.series] != null ? now - y1[s.series] : null, s.kind)}</div>
+          <div><small>${detailRange}-day high / low</small><b>${fv(r30.length ? Math.max(...r30) : null, s.kind)}</b><small>low ${fv(r30.length ? Math.min(...r30) : null, s.kind)}</small></div></div>
+          <div class="range">2-year range${pct != null ? ` · higher than <b>${pct}%</b> of days` : ""}
+            <div class="track">${pos != null ? `<span style="left:${pos}%"></span>` : ""}</div>
+            <div class="ends"><span>Low ${fv(lo?.v_min, s.kind)}${lo ? " · " + esc(fmtDayKey(dayKey(lo.d))) : ""}</span><span>High ${fv(hi?.v_max, s.kind)}${hi ? " · " + esc(fmtDayKey(dayKey(hi.d))) : ""}</span></div></div>`;
+      }
+      cards.insertAdjacentHTML("beforeend", `<div class="card"><h3 style="margin-top:0">${esc(s.label || s.series)} <small style="color:var(--mute);font-weight:600">${esc(s.series)}</small></h3>${body}
+        <div class="chart"><canvas id="c_${id}"></canvas></div>${isRain ? "" : `<div class="chart" style="height:150px"><canvas id="d_${id}"></canvas></div>`}</div>`);
+      drawSeriesCharts(id, s, rows, rowsLY, dRows, T);
+    }
+  }
+
+  function axisFmt(span) { return v => new Date(v).toLocaleDateString([], span > 3 * DAY ? {month: "short", day: "numeric"} : {hour: "numeric"}); }
+  function baseOpts(span, unit) {
+    const css = getComputedStyle(document.body), ink = css.getPropertyValue("--mute").trim() || "#5b6670", grid = css.getPropertyValue("--line").trim() || "#e3e7eb";
+    return {responsive: true, maintainAspectRatio: false, animation: false, interaction: {mode: "index", intersect: false},
+      plugins: {legend: {labels: {color: ink, boxWidth: 12, font: {family: "Manrope"}}}, tooltip: {callbacks: {title: i => fmtDT(i[0].parsed.x)}}},
+      scales: {x: {type: "linear", ticks: {color: ink, maxTicksLimit: 6, callback: axisFmt(span)}, grid: {color: grid}},
+               y: {ticks: {color: ink}, grid: {color: grid}, title: {display: true, text: unit, color: ink}}}};
+  }
+  function drawSeriesCharts(id, s, rows, rowsLY, dRows, T) {
+    const span = detailRange * DAY, shift = T - minusYears(T, 1);
+    if (!rowsLY.length && s.kind !== "rain") {
+      const a = minusYears(T, 1) - detailRange * DAY, b = minusYears(T, 1);
+      rowsLY = dRows.filter(r => r.d >= a && r.d <= b).map(r => ({t: r.d, v: r.v_mean}));
+    }
+    for (const k of ["c_", "d_"]) { charts[k + id]?.destroy(); delete charts[k + id]; }
+    const el = document.getElementById("c_" + id);
+    if (!el) return;
+    if (s.kind === "rain") {
+      const days = new Map();
+      for (const r of rows) { const k = floorHour(r.t) - (floorHour(r.t) % DAY); days.set(k, (days.get(k) || 0) + (r.v || 0)); }
+      charts["c_" + id] = new Chart(el, {type: "bar", data: {datasets: [{label: "Daily rain (in)", data: [...days].map(([x, y]) => ({x: x + DAY / 2, y})), backgroundColor: "#4d8df7", barPercentage: 1, categoryPercentage: 1}]},
+        options: {...baseOpts(span, "in"), parsing: false}});
+      return;
+    }
+    charts["c_" + id] = new Chart(el, {type: "line", data: {datasets: [
+      {label: "This period", data: rows.map(r => ({x: r.t, y: r.v})), borderColor: s.kind === "flow" ? "#19c3d6" : "#0a74da", borderWidth: 2, pointRadius: 0, tension: 0.2},
+      {label: "Same dates last year", data: rowsLY.map(r => ({x: r.t + shift, y: r.v})), borderColor: "#e0782f", borderDash: [5, 4], borderWidth: 1.6, pointRadius: 0, tension: 0.2}]},
+      options: {...baseOpts(span, s.unit || UNIT[s.kind]), parsing: false}});
+    const de = document.getElementById("d_" + id);
+    if (de && dRows.length) charts["d_" + id] = new Chart(de, {type: "line", data: {datasets: [
+      {label: "Daily high", data: dRows.map(r => ({x: r.d, y: r.v_max})), borderColor: "transparent", pointRadius: 0, fill: "+1", backgroundColor: "rgba(10,116,218,.18)"},
+      {label: "Daily low", data: dRows.map(r => ({x: r.d, y: r.v_min})), borderColor: "transparent", pointRadius: 0},
+      {label: "Daily mean (2 yr)", data: dRows.map(r => ({x: r.d, y: r.v_mean})), borderColor: "#0a74da", borderWidth: 1.2, pointRadius: 0}]},
+      options: (o => { o.plugins.legend.display = false; o.plugins.tooltip.callbacks.title = i => fmtD(i[0].parsed.x); return o; })({...baseOpts(400 * DAY, s.unit || UNIT[s.kind]), parsing: false})});
+  }
+
+  /* ───────────── Rainfall analytics ───────────── */
+  let rainSort = {k: "d7", dir: -1};
+  async function renderRain() {
+    const pane = $("#pRain");
+    const gauges = S.stations.filter(s => s.kind === "rain");
+    if (!gauges.length) { pane.innerHTML = `<p class="sub">No rain gauges in this area.</p>`; return; }
+    if (!S.rainDaily) S.rainDaily = await DATA.daily("kind = 'rain'", Date.now() - 760 * DAY, Date.now());
+    const T = Date.now(), todayK = localDayKey(T), y0 = new Date(T).getFullYear(), lyK = localDayKey(minusYears(T, 1));
+    const byG = new Map(gauges.map(g => [g.series, new Map()]));
+    for (const r of S.rainDaily) byG.get(r.series)?.set(dayKey(r.d), r.v_sum || 0);
+    // today from live layer values (since local midnight), else daily table
+    for (const g of gauges) if (g.rain_today != null) byG.get(g.series).set(todayK, g.rain_today);
+    const allDays = [...new Set(S.rainDaily.map(r => dayKey(r.d)).concat([todayK]))].sort();
+    const avgDay = new Map(allDays.map(k => { let s = 0, n = 0; for (const m of byG.values()) if (m.has(k)) { s += m.get(k); n++; } return [k, n ? s / n : null]; }));
+    const lastN = n => Array.from({length: n}, (_, i) => localDayKey(T - i * DAY));
+    const sumK = (m, keys) => keys.reduce((a, k) => a + (m.get(k) || 0), 0);
+    const ytdKeys = allDays.filter(k => k >= `${y0}-01-01` && k <= todayK), lyKeys = allDays.filter(k => k >= `${y0 - 1}-01-01` && k <= lyK);
+    const A = {today: avgDay.get(todayK) || 0, d7: sumK(avgDay, lastN(7)), d30: sumK(avgDay, lastN(30)), ytd: sumK(avgDay, ytdKeys), ly: sumK(avgDay, lyKeys)};
+    let since = null; for (let i = 0; i < 760; i++) { const k = localDayKey(T - i * DAY); if ((avgDay.get(k) || 0) >= 0.5) { since = i; break; } }
+    const rainDays30 = lastN(30).filter(k => (avgDay.get(k) || 0) >= 0.01).length;
+    const rows = gauges.map(g => { const m = byG.get(g.series), wet = [...m].reduce((b, e) => e[1] > b[1] ? e : b, ["", 0]);
+      return {site: g.site, series: g.series, today: m.get(todayK) || 0, h24: g.rain_24h, d7: sumK(m, lastN(7)), d30: sumK(m, lastN(30)), ytd: sumK(m, ytdKeys), ly: sumK(m, lyKeys), wet}; });
+    rows.sort((a, b) => ((a[rainSort.k] ?? -1) - (b[rainSort.k] ?? -1)) * rainSort.dir);
+    const top = [...avgDay].filter(e => e[1] != null).sort((a, b) => b[1] - a[1]).slice(0, 6);
+    const pctLY = A.ly ? Math.round(A.ytd / A.ly * 100) : null;
+    pane.innerHTML = `<h2>${pctLY != null ? `Rain is ${pctLY}% of last year so far` : "Rainfall"}</h2>
+      <p class="sub">Average of ${gauges.length} gauges in the area. "Today" starts at midnight.</p>
+      <div class="kpis">
+        <div class="kpi"><small>Today</small><b>${fv(A.today, "rain")}″</b></div>
+        <div class="kpi"><small>Last 7 days</small><b>${fv(A.d7, "rain")}″</b></div>
+        <div class="kpi"><small>Last 30 days</small><b>${fv(A.d30, "rain")}″</b><small>${rainDays30} rain days</small></div>
+        <div class="kpi key"><small>Year to date · last year ${fv(A.ly, "rain")}″</small><b>${fv(A.ytd, "rain")}″</b></div>
+        <div class="kpi"><small>Days since ½″ day</small><b>${since ?? "—"}</b></div>
+        <div class="kpi"><small>Wettest gauge, 7 days</small><b>${esc([...rows].sort((a, b) => b.d7 - a.d7)[0]?.site || "—")}</b></div>
+      </div>
+      <h3>Daily rain, last 90 days</h3><div class="chart"><canvas id="rDaily"></canvas></div>
+      <h3>Cumulative — this year vs last year</h3><div class="chart"><canvas id="rCum"></canvas></div>
+      <h3>By month</h3><div class="chart"><canvas id="rMonth"></canvas></div>
+      <h3>Heaviest days in 2 years (area average)</h3>
+      <div class="tops">${top.map(([k, v]) => `<div><span>${esc(fmtDayKey(k))}</span><i style="width:${v / top[0][1] * 100}%"></i><b class="num">${fv(v, "rain")}″</b></div>`).join("")}</div>
+      <h3>Gauges</h3>
+      <div class="scroll"><table><thead><tr>${[["site", "Gauge"], ["today", "Today"], ["d7", "7 d"], ["d30", "30 d"], ["ytd", "YTD"], ["ly", "LY YTD"]]
+        .map(([k, l]) => `<th data-k="${k}">${l}${rainSort.k === k ? (rainSort.dir < 0 ? " ↓" : " ↑") : ""}</th>`).join("")}<th>Wettest day</th></tr></thead>
+      <tbody>${rows.map(r => `<tr data-site="${esc(r.site)}" style="cursor:pointer"><td><b>${esc(r.site)}</b></td><td>${fv(r.today, "rain")}</td><td>${fv(r.d7, "rain")}</td><td>${fv(r.d30, "rain")}</td><td>${fv(r.ytd, "rain")}</td><td>${fv(r.ly, "rain")}</td><td>${r.wet[0] ? fv(r.wet[1], "rain") + "″ " + esc(fmtDayKey(r.wet[0])) : "—"}</td></tr>`).join("")}</tbody></table></div>`;
+    pane.querySelectorAll("th[data-k]").forEach(th => th.onclick = () => { const k = th.dataset.k; rainSort = {k, dir: rainSort.k === k ? -rainSort.dir : -1}; renderRain(); });
+    pane.querySelectorAll("tr[data-site]").forEach(tr => tr.onclick = () => selectSite(tr.dataset.site));
+    // charts
+    ["rDaily", "rCum", "rMonth"].forEach(k => charts[k]?.destroy());
+    const d90 = lastN(90).reverse(), keyMs = k => Date.parse(k + "T12:00:00Z");
+    charts.rDaily = new Chart($("#rDaily"), {type: "bar", data: {datasets: [{label: "Area average (in)", data: d90.map(k => ({x: keyMs(k), y: avgDay.get(k) || 0})), backgroundColor: "#4d8df7", barPercentage: 1, categoryPercentage: 1}]},
+      options: (o => { o.plugins.tooltip.callbacks.title = i => fmtD(i[0].parsed.x); return o; })({...baseOpts(90 * DAY, "in"), parsing: false})});
+    const cum = (keys, shiftYr) => { let s = 0; return keys.map(k => { s += avgDay.get(k) || 0; const d = new Date(keyMs(k)); d.setUTCFullYear(d.getUTCFullYear() + shiftYr); return {x: +d, y: +s.toFixed(2)}; }); };
+    const lyAll = allDays.filter(k => k.startsWith(`${y0 - 1}-`));
+    charts.rCum = new Chart($("#rCum"), {type: "line", data: {datasets: [
+      {label: String(y0), data: cum(ytdKeys, 0), borderColor: "#0a74da", borderWidth: 2.4, pointRadius: 0},
+      {label: String(y0 - 1), data: cum(lyAll, 1), borderColor: "#e0782f", borderDash: [5, 4], borderWidth: 1.8, pointRadius: 0}]},
+      options: (o => { o.plugins.tooltip.callbacks.title = i => new Date(i[0].parsed.x).toLocaleDateString([], {month: "short", day: "numeric"}); o.scales.x.ticks.callback = v => new Date(v).toLocaleDateString([], {month: "short"}); return o; })({...baseOpts(365 * DAY, "in"), parsing: false})});
+    const months = [...Array(12).keys()], mName = m => new Date(2000, m, 1).toLocaleDateString([], {month: "short"});
+    const mSum = y => months.map(m => allDays.filter(k => k.startsWith(`${y}-${String(m + 1).padStart(2, "0")}`)).reduce((a, k) => a + (avgDay.get(k) || 0), 0));
+    charts.rMonth = new Chart($("#rMonth"), {type: "bar", data: {labels: months.map(mName), datasets: [
+      {label: String(y0), data: mSum(y0), backgroundColor: "#0a74da"}, {label: String(y0 - 1), data: mSum(y0 - 1), backgroundColor: "#e0782f"}]},
+      options: (o => { o.scales.x = {ticks: {color: o.scales.y.ticks.color}, grid: {display: false}}; o.plugins.tooltip.callbacks.title = i => i[0].label; return o; })(baseOpts(0, "in"))});
+  }
+
+  /* ───────────── UI wiring ───────────── */
+  function tab(id) {
+    document.querySelectorAll(".tabs button").forEach(b => b.setAttribute("aria-selected", b.dataset.p === id));
+    document.querySelectorAll(".pane").forEach(p => p.classList.toggle("on", p.id === id));
+    const rf = id === "pRain"; if (rf !== S.rainFocus) { S.rainFocus = rf; drawPoints(); }
+    if (id === "pRain") renderRain().catch(e => $("#pRain").innerHTML = `<p class="sub">Couldn't load rainfall: ${esc(e.message)}</p>`);
+  }
+  document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => tab(b.dataset.p));
+  $("#v2d").onclick = () => switchView(false);
+  $("#v3d").onclick = () => switchView(true);
+  $("#now").onclick = () => { stopPlay(); setWhen(Date.now()); };
+  $("#when").onchange = e => { stopPlay(); const t = new Date(e.target.value).getTime(); if (!isNaN(t)) setWhen(t); };
+  [["#bDay", -DAY], ["#bHr", -HOUR], ["#fHr", HOUR], ["#fDay", DAY]].forEach(([id, d]) => $(id).onclick = () => { stopPlay(); setWhen(floorHour(S.when) + d); });
+  function stopPlay() { clearTimeout(S.playing); S.playing = null; $("#play2").textContent = "▶"; $("#play").textContent = "▶ Play"; $("#play").setAttribute("aria-pressed", "false"); }
+  $("#play").onclick = () => {
+    if (S.playing) return stopPlay();
+    $("#play").textContent = "❚❚ Pause"; $("#play2").textContent = "❚❚"; $("#play").setAttribute("aria-pressed", "true");
+    if (S.live) S.when = Date.now() - 7 * DAY;              // play the last 7 days by default
+    const step = async () => { if (!S.playing) return; if (Date.now() - S.when < HOUR) return stopPlay();
+      await setWhen(floorHour(S.when) + HOUR, {keepPanel: true}); S.playing = setTimeout(step, 450); };
+    S.playing = setTimeout(step, 10);
+  };
+  const toggles = {lStage: "stage", lFlow: "flow", lRain: "rain", lLabels: "labels", lParticles: "particles"};
+  for (const [id, k] of Object.entries(toggles)) $("#" + id).onchange = e => { S.show[k] = e.target.checked; drawPoints(); };
+  $("#lCanals").onchange = e => canals.visible = e.target.checked;
+  $("#speed").oninput = e => S.speed = +e.target.value;
+  $("#exag").oninput = e => { S.exag = +e.target.value; if (S.view3d) drawPoints(); };
+  $("#basemap").onchange = e => map.basemap = e.target.value;
+  addEventListener("keydown", e => { if (e.target.matches("input,select,textarea")) return;
+    if (e.key === "ArrowLeft") $("#bHr").click(); if (e.key === "ArrowRight") $("#fHr").click(); });
+
+  function syncSlider() {
+    const now = floorHour(Date.now()), back = Math.round((now - floorHour(S.when)) / HOUR);
+    $("#slider").value = Math.max(0, 168 - back);
+    $("#ticks").innerHTML = Array.from({length: 8}, (_, i) => `<span style="left:${i / 7 * 100}%">${i === 7 ? "Now" : esc(new Date(now - (7 - i) * DAY).toLocaleDateString([], {month: "short", day: "numeric"}))}</span>`).join("");
+  }
+  $("#slider").oninput = e => { stopPlay(); const v = +e.target.value; clearTimeout(S.slideT);
+    S.slideT = setTimeout(() => setWhen(v === 168 ? Date.now() : floorHour(Date.now()) - (168 - v) * HOUR), 150); };
+  $("#play2").onclick = () => $("#play").click();
+
+  /* ───────────── Load ───────────── */
+  async function loadStations() {
+    const raw = await DATA.stations();
+    S.stations = raw.filter(s => s.x != null && s.y != null);
+    S.bySite = new Map(); S.bySeries = new Map(S.stations.map(s => [s.series, s]));
+    const order = {stage: 0, flow: 1, rain: 2};
+    for (const s of S.stations) { if (!S.bySite.has(s.site)) S.bySite.set(s.site, []); S.bySite.get(s.site).push(s); }
+    for (const l of S.bySite.values()) l.sort((a, b) => order[a.kind] - order[b.kind] || a.series.localeCompare(b.series));
+    if (!DEMO) for (const l of S.bySite.values()) if (/^L\d|^LZ|LAKE|OKEE/i.test(l[0].site + " " + (l[0].descr || ""))) l.forEach(s => s.lake = 1);
+  }
+  (async () => {
+    try {
+      await loadStations();
+      await view.when();
+      await setWhen(Date.now());
+      loadCanals();
+      setInterval(async () => { if (!S.live || S.playing) return; await loadStations(); S.rainDaily = null; setWhen(Date.now(), {keepPanel: true}); }, CONFIG.refreshMin * 6e4);
+    } catch (e) {
+      console.error(e);
+      $("#status").innerHTML = `<b>Couldn't load data</b> · ${esc(e.message)}`;
+    }
+  })();
+});
+}
+</script>
+</body>
+</html>
