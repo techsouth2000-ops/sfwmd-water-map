@@ -396,7 +396,7 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
     if (S.view3d === is3d) return;
     S.view3d = is3d;
     const vp = view.viewpoint.clone();
-    view.container = null; view.destroy();
+    view.container = null; view.map = null; view.destroy();
     view = makeView(is3d);
     if (!is3d) view.when(() => view.goTo(vp, {animate: false}).catch(() => {}));
     $("#v2d").setAttribute("aria-pressed", !is3d); $("#v3d").setAttribute("aria-pressed", is3d);
