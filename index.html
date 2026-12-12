@@ -254,7 +254,7 @@ async function loadRecords() {
   try {
     const rows = await query(CONFIG.recordsUrl, {where: "1=1", outFields: RECORD_FIELDS});
     const out = {};
-    for (const r of rows) { try { r.normals = JSON.parse(r.normals || "null"); } catch { r.normals = null; } out[r.series] = r; }
+    for (const r of rows) { if (r.rec_max == null) continue; try { r.normals = JSON.parse(r.normals || "null"); } catch { r.normals = null; } out[r.series] = r; }
     return out;
   } catch (e) { console.info("Records not available yet:", e.message); return {}; }
 }
