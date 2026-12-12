@@ -92,13 +92,7 @@ aside{border-inline-start:1px solid var(--line);background:var(--panel);display:
     <div id="scrub"><button id="play2" aria-label="Play the last 7 days">▶</button>
       <div class="rail"><input id="slider" type="range" min="0" max="168" step="1" value="168" aria-label="Time in the last 7 days"><div id="ticks"></div></div></div>
     <div id="demo">Sample data — add your layer URL to show SFWMD data</div>
-    <div id="legend">
-      <div class="row"><span>Stage vs same time last year</span></div>
-      <div class="row"><small>Lower</small><span class="bar"></span><small>Higher</small></div>
-      <div class="row"><i style="background:var(--flow)"></i>Flow — particles move with the water, faster = more cfs</div>
-      <div class="row"><i style="background:var(--key);border-radius:2px;height:4px;width:20px"></i>Yellow particles = over 2,000 cfs</div>
-      <div class="row"><i style="background:var(--rain);border-radius:3px"></i>Rain gauge — size = last 24 h</div>
-    </div>
+    <div id="legend"></div>
   </div>
 
   <aside>
@@ -125,6 +119,10 @@ h3{font-size:15px;margin:18px 0 8px;font-weight:700}
 .big{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
 .big .v{font-size:36px;font-weight:800;line-height:1;background:var(--key);color:#101418;padding:4px 8px;border-radius:8px}
 .big .u{color:var(--mute);font-weight:600}
+.rec{margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}.rec h4{margin:0 0 6px;font-size:14px}
+.since{margin:4px 0 8px;font-size:14px}.track em{position:absolute;top:0;bottom:0;background:color-mix(in srgb,var(--water) 30%,transparent);border-radius:4px}
+.yrs{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}.yrs th,.yrs td{text-align:left;padding:4px 6px;border-bottom:1px solid var(--line)}.yrs th{color:var(--mute);font-weight:600}
+.cond{display:flex;align-items:center;gap:8px;margin:8px 0 2px;font-size:14px;flex-wrap:wrap}.cond i{width:12px;height:12px;border-radius:50%;flex:none}.cond small{color:var(--mute)}
 .cmp{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}
 .cmp div{background:var(--soft);border-radius:10px;padding:8px}
 .cmp b{display:block;font-size:17px;font-variant-numeric:tabular-nums}
@@ -170,13 +168,13 @@ th{font-weight:700;color:var(--mute);cursor:pointer;user-select:none}
       <div class="opt"><label for="lFlow">Flow stations</label><input type="checkbox" id="lFlow" checked></div>
       <div class="opt"><label for="lRain">Rain gauges</label><input type="checkbox" id="lRain" checked></div>
       <div class="opt"><label for="lCanals">Canals</label><input type="checkbox" id="lCanals" checked></div>
-      <div class="opt"><label for="lParticles">Animated flow</label><input type="checkbox" id="lParticles" checked></div>
+      <div class="opt"><label for="lParticles">Flow animation</label><input type="checkbox" id="lParticles" checked></div>
       <div class="opt"><label for="lLabels">Value labels</label><input type="checkbox" id="lLabels" checked></div>
       <div class="opt"><label for="speed">Flow animation speed</label><input type="range" id="speed" min="0.2" max="3" step="0.1" value="1"></div>
-      <div class="opt"><label for="exag">3D column height</label><input type="range" id="exag" min="0.3" max="3" step="0.1" value="1"></div>
+      <div class="opt"><label for="exag">3D bar height (flow)</label><input type="range" id="exag" min="0.3" max="3" step="0.1" value="1"></div>
       <div class="opt"><label for="basemap">Basemap</label>
         <select id="basemap"><option value="dark-gray-vector">Dark</option><option value="gray-vector">Light gray</option><option value="hybrid">Satellite</option><option value="topo-vector">Topographic</option></select></div>
-      <p class="sub" style="margin-top:14px">Flow direction: positive flow moves particles in the canal's downstream (digitized) direction; negative flow reverses them. Canals with no flow station nearby don't animate.</p>
+      <p class="sub" style="margin-top:14px">Arrows show direction only where it is certain: structures that move water into or out of Lake Okeechobee (negative flow reverses the arrow). Other structures that are passing water pulse in place.</p>
     </section>
   </aside>
 </div>
@@ -196,7 +194,9 @@ const CONFIG = {
   canalsUrl: "https://geoweb.sfwmd.gov/agsext1/rest/services/WaterManagementSystem/Canals/MapServer/0",
   bbox: [-81.20, 26.25, -80.25, 27.25],
   refreshMin: 5,         // reload live values this often
-  hourlyKeepDays: 45     // must match the notebook; older dates use daily means
+  hourlyKeepDays: 45,    // must match the notebook; older dates use daily means
+  // Period-of-record highs/lows/normals written by the SFWMD_Hydro_Records notebook (optional)
+  recordsUrl: "https://services8.arcgis.com/Dcm7QryugoukGNC3/arcgis/rest/services/SFWMD_Hydro_Records_Public/FeatureServer/0"
 };
 const DEMO = !CONFIG.stationsUrl;
 
@@ -247,6 +247,23 @@ async function query(url, params) {
     offset += j.features.length;
   }
   return out;
+}
+const RECORD_FIELDS = "series,kind,por_start,n_years,rec_max,rec_max_m,rec_min,rec_min_m,por_mean,normals";
+async function loadRecords() {
+  if (DEMO || !CONFIG.recordsUrl) return {};
+  try {
+    const rows = await query(CONFIG.recordsUrl, {where: "1=1", outFields: RECORD_FIELDS});
+    const out = {};
+    for (const r of rows) { try { r.normals = JSON.parse(r.normals || "null"); } catch { r.normals = null; } out[r.series] = r; }
+    return out;
+  } catch (e) { console.info("Records not available yet:", e.message); return {}; }
+}
+async function loadAnnual(series) {
+  if (DEMO || !CONFIG.recordsUrl || !series.length) return {};
+  try {
+    const rows = await query(CONFIG.recordsUrl, {where: `series IN (${inList(series)})`, outFields: "series,annual"});
+    return Object.fromEntries(rows.map(r => { let a = []; try { a = JSON.parse(r.annual || "[]"); } catch {} return [r.series, a]; }));
+  } catch { return {}; }
 }
 const inList = arr => arr.map(s => `'${String(s).replace(/'/g, "''")}'`).join(",");
 
@@ -403,13 +420,43 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
     drawPoints(); FLOW.dirty = true;
   }
 
-  /* ── colors ── */
-  const LOW = [224, 120, 47], MID = [217, 221, 225], HIGH = [31, 111, 209];
-  function diverge(d, span) {
-    if (d == null || isNaN(d)) return [160, 170, 180];
-    const k = Math.max(-1, Math.min(1, d / span)), a = k < 0 ? LOW : HIGH, w = Math.abs(k);
-    return MID.map((m, i) => Math.round(m + (a[i] - m) * w));
+  /* ── colors: USGS-style condition classes for water levels, magnitude classes for flow ── */
+  const COND = [
+    {max: 10, name: "Much below normal", c: [190, 45, 45]},
+    {max: 25, name: "Below normal", c: [242, 150, 40]},
+    {max: 75, name: "Normal", c: [46, 175, 95]},
+    {max: 90, name: "Above normal", c: [70, 205, 225]},
+    {max: 101, name: "Much above normal", c: [45, 85, 225]}];
+  const NOCOND = [140, 150, 160];
+  function rangeOf(s) {                                   // 2-year range once history is loaded, else last 30 days
+    if (s.max_2y != null && s.min_2y != null && s.max_2y - s.min_2y > 0.05) return {lo: s.min_2y, hi: s.max_2y, basis: "2-year range"};
+    if (s.max_30d != null && s.min_30d != null && s.max_30d - s.min_30d > 0.01) return {lo: s.min_30d, hi: s.max_30d, basis: "30-day range"};
+    return null;
   }
+  const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  function normalFor(s, t) {                                // [p10,p25,p50,p75,p90,mean,years] for the month of t
+    const n = s.rec?.normals; if (!n) return null;
+    return n[new Date(t ?? S.when ?? Date.now()).getMonth()] || null;
+  }
+  function pctOf(s, v) {
+    if (v == null || isNaN(v)) return null;
+    const nm = s.kind === "stage" && normalFor(s);
+    if (nm) {                                               // USGS method: rank vs the same time of year across the record
+      const xs = [Math.min(s.rec.rec_min ?? nm[0], nm[0]), nm[0], nm[1], nm[2], nm[3], nm[4], Math.max(s.rec.rec_max ?? nm[4], nm[4])], ys = [0, 10, 25, 50, 75, 90, 100];
+      if (v <= xs[0]) return 0; if (v >= xs[6]) return 100;
+      for (let i = 1; i < xs.length; i++) if (v <= xs[i]) return ys[i - 1] + (ys[i] - ys[i - 1]) * ((v - xs[i - 1]) / ((xs[i] - xs[i - 1]) || 1));
+    }
+    const r = rangeOf(s); if (!r) return null;
+    return Math.max(0, Math.min(100, (v - r.lo) / (r.hi - r.lo) * 100));
+  }
+  function basisOf(s) {
+    const nm = s.kind === "stage" && normalFor(s);
+    if (nm) return `normal for ${MONTHS[new Date(S.when ?? Date.now()).getMonth()]} (${nm[6]} years of record)`;
+    return rangeOf(s)?.basis || "";
+  }
+  function condOf(s, v) { const p = pctOf(s, v); return p == null ? null : COND.find(c => p < c.max); }
+  const FLOWING = 5;                                       // cfs; below this a structure is treated as closed
+  const flowColor = q => q >= 2000 ? [255, 140, 40] : q >= 500 ? [255, 216, 74] : [25, 215, 235];
   const rainColor = v => v >= 2 ? [26, 58, 170] : v >= 1 ? [44, 96, 222] : v >= 0.25 ? [77, 141, 247] : v > 0 ? [140, 185, 250] : [150, 165, 180];
 
   /* ── value at the current query time ── */
@@ -423,129 +470,167 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
     return a != null && b != null ? a - b : null;
   }
 
-  /* ── draw station symbols (2D markers or 3D columns) ── */
+  /* ── draw station symbols ──
+     2D: water level = circle colored by condition; flow = diamond sized by cfs; rain = square.
+     3D: only flow gets height (cfs), so every bar means the same thing. Levels and rain lie flat. */
+  function flatIcon(shape, size, color, outline) {
+    return {type: "point-3d", symbolLayers: [{type: "icon", resource: {primitive: shape}, size, material: {color}, outline: {color: outline, size: 1}}]};
+  }
+  function barHeight(q) { return Math.max(150, Math.sqrt(Math.abs(q)) * 140) * S.exag; }
   function drawPoints() {
     points.removeAll(); labels.removeAll();
     const zoom = view.zoom || 9, gs = [], ls = [];
     for (const [site, list] of S.bySite) {
-      list.forEach((s, i) => {
+      list.forEach(s => {
         if (!S.show[s.kind] || (S.rainFocus && s.kind !== "rain")) return;
-        const v = valueOf(s);
-        const off = (i - (list.length - 1) / 2) * (S.view3d ? 0.0045 : 0);
-        const geom = new Point({longitude: s.x + off, latitude: s.y});
+        const v = valueOf(s), geom = new Point({longitude: s.x, latitude: s.y});
         let sym;
-        if (S.view3d) {
-          const h = s.kind === "stage" ? Math.max(200, (v ?? 0) * 260) : s.kind === "flow" ? Math.max(150, Math.sqrt(Math.abs(v ?? 0)) * 70) : Math.max(120, (v ?? 0) * 2500);
-          const color = s.kind === "stage" ? diverge(change1y(s), 1) : s.kind === "flow" ? [25, 195, 214] : rainColor(v ?? 0);
-          sym = {type: "point-3d", symbolLayers: [{type: "object", resource: {primitive: s.kind === "flow" ? "cone" : s.kind === "rain" ? "cube" : "cylinder"},
-            width: s.kind === "rain" ? 500 : 420, depth: s.kind === "rain" ? 500 : 420, height: h * S.exag, anchor: "bottom", material: {color}}]};
-        } else if (s.kind === "stage") {
-          sym = {type: "simple-marker", style: "circle", size: s.series.endsWith("-T") ? 9 : 12, color: diverge(change1y(s), 1), outline: {color: [16, 20, 24], width: 1.2}};
+        if (s.kind === "stage") {
+          const c = condOf(s, v), color = c ? c.c : NOCOND, size = s.series.endsWith("-T") ? 8 : 11;
+          sym = S.view3d ? flatIcon("circle", size, color, [16, 20, 24]) :
+            {type: "simple-marker", style: "circle", size, color, outline: {color: [16, 20, 24], width: 1.1}};
         } else if (s.kind === "flow") {
-          sym = {type: "simple-marker", style: "diamond", size: 8 + Math.min(14, Math.sqrt(Math.abs(v ?? 0)) / 4), color: [25, 195, 214], outline: {color: [16, 20, 24], width: 1}};
+          const q = Math.abs(v ?? 0), on = q >= FLOWING, color = on ? flowColor(q) : [105, 115, 125];
+          if (S.view3d && on) {
+            sym = {type: "point-3d", symbolLayers: [{type: "object", resource: {primitive: "cylinder"}, width: 650, depth: 650,
+              height: barHeight(q), anchor: "bottom", material: {color}}]};
+          } else {
+            const size = on ? 8 + Math.min(14, Math.sqrt(q) / 4) : 6;
+            sym = S.view3d ? flatIcon("square", size, color, [16, 20, 24]) :
+              {type: "simple-marker", style: "diamond", size, color, outline: {color: [16, 20, 24], width: 1}};
+          }
         } else {
-          sym = {type: "simple-marker", style: "square", size: (S.rainFocus ? 10 : 7) + Math.min(S.rainFocus ? 22 : 16, (v ?? 0) * (S.rainFocus ? 14 : 8)), color: rainColor(v ?? 0), outline: {color: [255, 255, 255], width: 1}};
+          const size = (S.rainFocus ? 10 : 7) + Math.min(S.rainFocus ? 22 : 16, (v ?? 0) * (S.rainFocus ? 14 : 8)), color = rainColor(v ?? 0);
+          sym = S.view3d ? flatIcon("square", size, color, [255, 255, 255]) :
+            {type: "simple-marker", style: "square", size, color, outline: {color: [255, 255, 255], width: 1}};
         }
         gs.push(new Graphic({geometry: geom, symbol: sym, attributes: {site, series: s.series}}));
       });
+      if (!S.show.labels) continue;
+      // 3D: label every bar over 300 cfs at its top; 2D: label sites once zoomed in
+      if (S.view3d) {
+        const f = list.filter(s => s.kind === "flow" && S.show.flow).sort((a, b) => Math.abs(valueOf(b) ?? 0) - Math.abs(valueOf(a) ?? 0))[0];
+        const q = f ? Math.abs(valueOf(f) ?? 0) : 0;
+        if (f && q >= 300 && !S.rainFocus) ls.push(new Graphic({geometry: new Point({longitude: f.x, latitude: f.y, z: barHeight(q) + 150}),
+          symbol: {type: "point-3d", symbolLayers: [{type: "text", text: `${site}  ${Math.round(q).toLocaleString()} cfs`, size: 10,
+            material: {color: "white"}, halo: {color: [16, 20, 24], size: 1.2}}]}}));
+        continue;
+      }
       const head = S.rainFocus ? list.find(s => s.kind === "rain") : list.find(s => s.kind === "stage" && S.show.stage && !s.series.endsWith("-T")) || list.find(s => S.show[s.kind]);
-      if (S.show.labels && head && zoom >= (S.bySite.size > 80 ? 11 : 9)) {
+      if (head && zoom >= (S.bySite.size > 80 ? 11 : 9)) {
         const v = valueOf(head);
-        ls.push(new Graphic({geometry: new Point({longitude: head.x, latitude: head.y, z: S.view3d ? 0 : undefined}),
-          symbol: S.view3d ? {type: "point-3d", symbolLayers: [{type: "text", text: `${site}  ${fv(v, head.kind)}`, size: 10, material: {color: "white"}, halo: {color: [16, 20, 24], size: 1}}],
-            verticalOffset: {screenLength: 60, maxWorldLength: 8000}, callout: {type: "line", size: 0.6, color: [255, 255, 255, 0.6]}} :
-          {type: "text", text: `${site} ${fv(v, head.kind)}`, color: "white", haloColor: [16, 20, 24], haloSize: 1.4, font: {size: 10, weight: "bold", family: "sans-serif"}, yoffset: 11}}));
+        ls.push(new Graphic({geometry: new Point({longitude: head.x, latitude: head.y}),
+          symbol: {type: "text", text: `${site} ${fv(v, head.kind)}`, color: "white", haloColor: [16, 20, 24], haloSize: 1.4, font: {size: 10, weight: "bold", family: "sans-serif"}, yoffset: 11}}));
       }
     }
     points.addMany(gs); labels.addMany(ls);
+    if (S.stations.length) buildFlowItems();
+    renderLegend();
   }
 
-  /* ───────────── Animated flow (canvas overlay, works in 2D and 3D) ───────────── */
-  async function loadCanals() {
-    let lines = [];
-    try {
-      const fs = await canals.queryFeatures({where: "HYDRO_ORDER = 'PRIMARY'", geometry: home, outSpatialReference: {wkid: 4326},
-        returnGeometry: true, maxAllowableOffset: 0.0004, outFields: ["NAME"], num: 4000});
-      for (const f of fs.features) for (const p of f.geometry.paths) if (p.length > 1) lines.push({name: f.attributes.NAME, pts: p});
-    } catch (e) { console.warn("Canals unavailable", e); }
-    if (!lines.length && DEMO) {             // fallback straight paths between sample structures
-      const at = id => SAMPLE_SITES.find(s => s[0] === id);
-      lines = SAMPLE_PATHS.map(([a, b]) => { const A = at(a), B = at(b); return {name: `${a}→${b}`, pts: [[A[2], A[1]], [B[2], B[1]]]}; });
+  /* ───────────── Animated flow (canvas overlay, works in 2D and 3D) ─────────────
+     Like the Lake O status maps: moving arrows at structures that move water into or out of
+     Lake Okeechobee (direction known: toward or away from the lake), sized and colored by cfs.
+     Every other structure that is passing water gets a pulsing ring sized by cfs (no direction claimed). */
+  const LAKE_C = {x: -80.80, y: 26.95};
+  const INTO_LAKE = new Set(["S65E", "S84", "S71", "S72", "S127", "S129", "S131", "S133", "S135", "S2", "S3", "S191"]);
+  const OUT_OF_LAKE = new Set(["S308", "S77", "S78", "S79", "S80", "S351", "S352", "S354", "C10A"]);
+  async function loadCanals() { buildFlowItems(); }
+  function buildFlowItems() {                              // one item per site: its largest flow series
+    const bySite = new Map();
+    for (const s of S.stations) if (s.kind === "flow") {
+      const cur = bySite.get(s.site);
+      if (!cur || Math.abs(valueOf(s) ?? 0) > Math.abs(valueOf(cur) ?? 0)) bySite.set(s.site, s);
     }
-    assignPaths(lines);
-  }
-  function distToPath(x, y, pts) {
-    const kx = Math.cos(y * Math.PI / 180); let best = Infinity;
-    for (let i = 1; i < pts.length; i++) {
-      const [ax, ay] = pts[i - 1], [bx, by] = pts[i];
-      const dx = (bx - ax) * kx, dy = by - ay, px = (x - ax) * kx, py = y - ay, L = dx * dx + dy * dy;
-      const t = L ? Math.max(0, Math.min(1, (px * dx + py * dy) / L)) : 0;
-      best = Math.min(best, Math.hypot(px - t * dx, py - t * dy));
-    }
-    return best;
-  }
-  function assignPaths(lines) {
-    const flows = S.stations.filter(s => s.kind === "flow");
-    FLOW.paths = [];
-    for (const ln of lines) {
-      let best = null, bd = 0.025;                        // ~2.5 km; district structures (S-, G-) win
-      const rank = f => /^(S|G)\d/i.test(f.site) ? 0 : 1;
-      for (const f of flows) { const d = distToPath(f.x, f.y, ln.pts); if (d < 0.025 && (!best || rank(f) < rank(best) || (rank(f) === rank(best) && d < bd))) { bd = d; best = f; } }
-      if (!best) continue;
-      const kx = Math.cos(ln.pts[0][1] * Math.PI / 180), cum = [0];
-      for (let i = 1; i < ln.pts.length; i++) cum.push(cum[i - 1] + Math.hypot((ln.pts[i][0] - ln.pts[i - 1][0]) * kx, ln.pts[i][1] - ln.pts[i - 1][1]) * 111);
-      const len = cum[cum.length - 1];
-      if (len < 0.2) continue;
-      FLOW.paths.push({series: best.series, pts: ln.pts, cum, len, screen: null,
-        parts: Array.from({length: Math.max(3, Math.round(len * 1.6))}, () => ({s: Math.random() * len, age: Math.random()}))});
-    }
+    FLOW.items = [...bySite.values()].map(s => {
+      const dir = INTO_LAKE.has(s.site) ? 1 : OUT_OF_LAKE.has(s.site) ? -1 : 0;
+      let ux = 0, uy = 0;
+      if (dir) { const kx = Math.cos(s.y * Math.PI / 180), dx = (LAKE_C.x - s.x) * kx * dir, dy = (LAKE_C.y - s.y) * dir, L = Math.hypot(dx, dy) || 1; ux = dx / L; uy = dy / L; }
+      return {s, dir, ux, uy, seed: (seedOf(s.series) >>> 0) % 1000 / 1000, p: null, tip: null};
+    });
+    FLOW.dirty = true;
   }
   function project() {
-    for (const p of FLOW.paths) {
-      p.screen = p.pts.map(([x, y]) => { const sp = view.toScreen(new Point({longitude: x, latitude: y, z: 0})); return sp ? [sp.x, sp.y] : null; });
+    for (const it of FLOW.items || []) {
+      const a = view.toScreen(new Point({longitude: it.s.x, latitude: it.s.y, z: 0}));
+      it.p = a ? [a.x, a.y] : null; it.tip = null;
+      if (a && it.dir) {
+        const b = view.toScreen(new Point({longitude: it.s.x + it.ux * 0.03 / Math.cos(it.s.y * Math.PI / 180), latitude: it.s.y + it.uy * 0.03, z: 0}));
+        if (b) { const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy) || 1; it.tip = [dx / L, dy / L]; }
+      }
     }
     FLOW.dirty = false;
-  }
-  function posAt(p, s) {
-    let i = 1; while (i < p.cum.length - 1 && p.cum[i] < s) i++;
-    const a = p.screen[i - 1], b = p.screen[i]; if (!a || !b) return null;
-    const t = (s - p.cum[i - 1]) / ((p.cum[i] - p.cum[i - 1]) || 1);
-    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
   }
   function frame(now) {
     const c = FLOW.canvas, ctx = c.getContext("2d"), dpr = devicePixelRatio || 1;
     const box = c.parentElement.getBoundingClientRect(), w = Math.round(box.width), h = Math.round(box.height);
     if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); FLOW.dirty = true; }
-    const dt = Math.min(0.05, (now - FLOW.last) / 1000); FLOW.last = now;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.globalCompositeOperation = "destination-out"; ctx.fillStyle = "rgba(0,0,0,0.22)"; ctx.fillRect(0, 0, w, h);
-    ctx.globalCompositeOperation = "source-over";
+    ctx.clearRect(0, 0, w, h);
     const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (S.show.particles && S.show.flow && view.ready && !reduce) {
+    if (S.show.particles && S.show.flow && !S.rainFocus && view.ready && FLOW.items) {
       if (FLOW.dirty || !view.stationary) project();
-      ctx.lineCap = "round";
-      const km = (view.scale || 5e5) / 1e5;                     // keep apparent speed similar across zooms
-      for (const p of FLOW.paths) {
-        const st = S.bySeries.get(p.series), q = (st && valueOf(st)) ?? 0;
-        if (Math.abs(q) < 1) continue;
-        const mag = Math.log10(Math.abs(q) + 1), dir = Math.sign(q);
-        const v = mag * 0.55 * km * S.speed * dir;               // km of canal per second
-        const alpha = Math.min(1, 0.35 + mag / 5), width = 1.2 + mag * 0.55;
-        ctx.strokeStyle = `rgba(${mag > 3.3 ? "255,216,74" : "25,215,235"},${alpha})`; ctx.lineWidth = width;
-        const active = Math.ceil(p.parts.length * Math.min(1, 0.3 + mag / 4));
-        ctx.beginPath();
-        for (let k = 0; k < active; k++) {
-          const pt = p.parts[k], a = posAt(p, pt.s);
-          pt.s += v * dt; if (pt.s > p.len) pt.s -= p.len; if (pt.s < 0) pt.s += p.len;
-          const b = posAt(p, pt.s);
-          if (a && b && Math.abs(a[0] - b[0]) < 40 && Math.abs(a[1] - b[1]) < 40) { ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0] + 0.01, b[1]); }
+      const t = reduce ? 0 : now / 1000 * S.speed;
+      ctx.lineCap = "round"; ctx.lineJoin = "round";
+      ctx.font = "700 11px Manrope, system-ui, sans-serif";
+      for (const it of FLOW.items) {
+        if (!it.p) continue;
+        const [x, y] = it.p; if (x < -80 || y < -80 || x > w + 80 || y > h + 80) continue;
+        const v = valueOf(it.s) ?? 0, q = Math.abs(v); if (q < FLOWING) continue;
+        const mag = Math.log10(q + 1), col = flowColor(q), rgb = col.join(",");
+        if (it.dir && it.tip) {
+          // arrow: shaft + chevrons marching in the direction the water moves
+          const sign = Math.sign(v) || 1, [ux, uy] = [it.tip[0] * sign, it.tip[1] * sign];
+          const len = 30 + mag * 14, wdt = 2 + mag * 1.3;
+          const x0 = x + ux * 8, y0 = y + uy * 8, x1 = x0 + ux * len, y1 = y0 + uy * len;
+          ctx.strokeStyle = `rgba(${rgb},0.35)`; ctx.lineWidth = wdt * 2.2;
+          ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+          ctx.strokeStyle = `rgba(${rgb},0.95)`; ctx.lineWidth = Math.max(2, wdt * 0.7);
+          const nx = -uy, ny = ux, cs = 5 + mag * 1.6;
+          for (let k = 0; k < 3; k++) {
+            const ph = (t * (0.35 + mag * 0.12) + k / 3 + it.seed) % 1, px = x0 + ux * len * ph, py = y0 + uy * len * ph, a = Math.sin(Math.PI * ph);
+            ctx.globalAlpha = a;
+            ctx.beginPath(); ctx.moveTo(px - ux * cs + nx * cs, py - uy * cs + ny * cs); ctx.lineTo(px, py); ctx.lineTo(px - ux * cs - nx * cs, py - uy * cs - ny * cs); ctx.stroke();
+          }
+          ctx.globalAlpha = 1;
+          const hs = 7 + mag * 2;                                   // fixed arrowhead
+          ctx.fillStyle = `rgb(${rgb})`;
+          ctx.beginPath(); ctx.moveTo(x1 + ux * hs, y1 + uy * hs); ctx.lineTo(x1 + nx * hs * 0.6, y1 + ny * hs * 0.6); ctx.lineTo(x1 - nx * hs * 0.6, y1 - ny * hs * 0.6); ctx.closePath(); ctx.fill();
+          if (S.show.labels && !S.view3d) {
+            const txt = `${it.s.site} ${Math.round(q).toLocaleString()} cfs`, lx = x1 + ux * (hs + 6), ly = y1 + uy * (hs + 6);
+            ctx.textAlign = ux < -0.3 ? "right" : ux > 0.3 ? "left" : "center"; ctx.textBaseline = uy < -0.3 ? "bottom" : uy > 0.3 ? "top" : "middle";
+            ctx.lineWidth = 3; ctx.strokeStyle = "rgba(16,20,24,0.9)"; ctx.strokeText(txt, lx, ly); ctx.fillStyle = "#fff"; ctx.fillText(txt, lx, ly);
+          }
+        } else {
+          // pulse: rings expanding from the structure, bigger and faster with more flow
+          const R = 8 + mag * 6;
+          for (let k = 0; k < 2; k++) {
+            const ph = (t * (0.45 + mag * 0.1) + k / 2 + it.seed) % 1;
+            ctx.strokeStyle = `rgba(${rgb},${(1 - ph) * 0.85})`; ctx.lineWidth = 1.5 + mag * 0.4;
+            ctx.beginPath(); ctx.arc(x, y, 4 + ph * R, 0, Math.PI * 2); ctx.stroke();
+          }
         }
-        ctx.stroke();
       }
     }
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
+
+  /* ── legend: says exactly what each color, size and motion means ── */
+  function renderLegend() {
+    const el = $("#legend"); if (!el) return;
+    const basis = S.stations.some(s => s.kind === "stage" && normalFor(s)) ? `the normal for ${MONTHS[new Date(S.when ?? Date.now()).getMonth()]} at that gauge, across its whole record` :
+      S.stations.some(s => s.kind === "stage" && s.max_2y != null && s.max_2y - s.min_2y > 0.05) ? "its 2-year range" : "its last 30 days (longer history still loading)";
+    const sw = c => `<i style="background:rgb(${c.join(",")})"></i>`;
+    el.innerHTML = (S.rainFocus ? `<div class="row"><b>Rain, last 24 h</b></div><div class="row">${sw([140,185,250])}under ¼ in</div><div class="row">${sw([77,141,247])}¼–1 in</div><div class="row">${sw([44,96,222])}1–2 in</div><div class="row">${sw([26,58,170])}over 2 in</div>` :
+      `<div class="row"><b>Water level vs normal</b></div>
+       <div class="row" style="font-size:12px;color:var(--mute)">Compared with ${basis}</div>` +
+      COND.slice().reverse().map(c => `<div class="row">${sw(c.c)}${c.name}</div>`).join("") +
+      `<div class="row" style="margin-top:4px"><b>Flow (cfs)</b></div>
+       <div class="row">${sw([25,215,235])}under 500 &nbsp;${sw([255,216,74])}500–2,000 &nbsp;${sw([255,140,40])}2,000+</div>
+       <div class="row" style="font-size:12px;color:var(--mute)">${S.view3d ? "Bar height = flow. Taller = more water moving. Levels and rain lie flat." :
+         "Arrows: water moving into or out of Lake O. Pulsing rings: other structures passing water. Gray: closed."}</div>`);
+  }
 
   /* ───────────── Time handling ───────────── */
   async function setWhen(t, opts = {}) {
@@ -615,6 +700,7 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
       valuesAt(times.now, names), valuesAt(times.d1, names), valuesAt(times.m1, names), valuesAt(times.y1, names),
       DATA.hourly(names, T - detailRange * DAY, T), DATA.daily(`series IN (${inList(names)})`, Date.now() - 760 * DAY, Date.now()),
       DATA.hourly(names, minusYears(T, 1) - detailRange * DAY, minusYears(T, 1))]);
+    const annual = await loadAnnual(list.filter(s => s.rec).map(s => s.series));
     if (S.selected !== site) return;
     const head = list[0];
     p.innerHTML = `<button class="back" id="back">← All sites</button>
@@ -647,7 +733,8 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
         const means = dRows.map(r => r.v_mean).filter(v => v != null).sort((a, b) => a - b);
         const pct = now != null && means.length ? Math.round(means.filter(v => v <= now).length / means.length * 100) : null;
         const pos = hi && lo && now != null ? Math.max(0, Math.min(100, (now - lo.v_min) / ((hi.v_max - lo.v_min) || 1) * 100)) : null;
-        body = `<div class="big"><span class="v">${fv(now, s.kind)}</span><span class="u">${esc(s.unit || UNIT[s.kind])}</span>${chg(now != null && d1[s.series] != null ? now - d1[s.series] : null, s.kind)}<small class="u">vs 24 h ago</small></div>
+        body = `<div class="big"><span class="v">${fv(now, s.kind)}</span><span class="u">${esc(s.unit || UNIT[s.kind])}</span>${chg(now != null && d1[s.series] != null ? now - d1[s.series] : null, s.kind)}<small class="u">vs 24 h ago</small></div>${(() => { if (s.kind === "flow") { const q = Math.abs(now ?? 0); return `<div class="cond"><i style="background:rgb(${(q >= FLOWING ? flowColor(q) : [105,115,125]).join(",")})"></i>${q >= FLOWING ? "Passing water" + (INTO_LAKE.has(s.site) ? " into Lake O" : OUT_OF_LAKE.has(s.site) ? " out of Lake O" : "") : "Closed / no flow"}</div>`; }
+            const c = condOf(s, now); return c ? `<div class="cond"><i style="background:rgb(${c.c.join(",")})"></i><b>${c.name}</b><small>${Math.round(pctOf(s, now))}th percentile vs ${esc(basisOf(s))}</small></div>` : ""; })()}
           <div class="cmp"><div><small>Last month, same time</small><b>${fv(m1[s.series], s.kind)}</b>${chg(now != null && m1[s.series] != null ? now - m1[s.series] : null, s.kind)}</div>
           <div><small>Last year, same time</small><b>${fv(y1[s.series], s.kind)}</b>${chg(now != null && y1[s.series] != null ? now - y1[s.series] : null, s.kind)}</div>
           <div><small>${detailRange}-day high / low</small><b>${fv(r30.length ? Math.max(...r30) : null, s.kind)}</b><small>low ${fv(r30.length ? Math.min(...r30) : null, s.kind)}</small></div></div>
@@ -655,17 +742,66 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
             <div class="track">${pos != null ? `<span style="left:${pos}%"></span>` : ""}</div>
             <div class="ends"><span>Low ${fv(lo?.v_min, s.kind)}${lo ? " · " + esc(fmtDayKey(dayKey(lo.d))) : ""}</span><span>High ${fv(hi?.v_max, s.kind)}${hi ? " · " + esc(fmtDayKey(dayKey(hi.d))) : ""}</span></div></div>`;
       }
+      body += recordsHTML(s, now, T, annual[s.series] || [], dRows);
       cards.insertAdjacentHTML("beforeend", `<div class="card"><h3 style="margin-top:0">${esc(s.label || s.series)} <small style="color:var(--mute);font-weight:600">${esc(s.series)}</small></h3>${body}
         <div class="chart"><canvas id="c_${id}"></canvas></div>${isRain ? "" : `<div class="chart" style="height:150px"><canvas id="d_${id}"></canvas></div>`}</div>`);
       drawSeriesCharts(id, s, rows, rowsLY, dRows, T);
     }
   }
 
+  /* ── period-of-record comparison: records, normals, "highest since …", recent years ── */
+  const ym = k => { if (!k) return "—"; const [y, m] = String(k).split("-"); return m ? `${MONTHS[+m - 1].slice(0, 3)} ${y}` : y; };
+  function recordsHTML(s, now, T, annual, dRows) {
+    const r = s.rec;
+    if (!r) return `<p class="range" style="color:var(--mute)">Long-term records appear here once the SFWMD_Hydro_Records notebook has run.</p>`;
+    const u = s.kind === "rain" ? "″" : "", f = v => fv(v, s.kind) + u, yr = new Date(T).getFullYear(), mo = new Date(T).getMonth();
+    const nm = normalFor(s, T);
+    if (s.kind === "rain") {
+      // normal rain to date this year = sum of monthly averages for past months + the elapsed share of this month
+      let normYtd = null;
+      if (r.normals?.every(Boolean)) { const day = new Date(T).getDate(), dim = new Date(yr, mo + 1, 0).getDate(); normYtd = r.normals.slice(0, mo).reduce((a, n) => a + n[5], 0) + r.normals[mo][5] * day / dim; }
+      const ytd = dRows.filter(x => dayKey(x.d) >= `${yr}-01-01` && dayKey(x.d) <= localDayKey(T)).reduce((a, x) => a + (x.v_sum || 0), 0);
+      const recent = annual.slice(-6).reverse().map(([y, t]) => `<tr><td>${y}</td><td>${f(t)}</td><td>${r.por_mean ? Math.round(t / r.por_mean * 100) + "%" : ""}</td></tr>`).join("");
+      return `<div class="rec"><h4>Long-term record · since ${ym(r.por_start)}</h4>
+        <div class="cmp"><div><small>Normal year</small><b>${f(r.por_mean)}</b></div>
+          <div><small>Normal ${MONTHS[mo]}</small><b>${nm ? f(nm[5]) : "—"}</b></div>
+          <div><small>This year vs normal to date</small><b>${normYtd ? Math.round(ytd / normYtd * 100) + "%" : "—"}</b><small>${normYtd ? f(ytd) + " of " + f(normYtd) : ""}</small></div></div>
+        <p class="range">Wettest month on record: <b>${f(r.rec_max)}</b> (${ym(r.rec_max_m)}) · Driest year: <b>${f(r.rec_min)}</b> (${ym(r.rec_min_m)})</p>
+        ${recent ? `<table class="yrs"><thead><tr><th>Year</th><th>Total</th><th>of normal</th></tr></thead><tbody>${recent}</tbody></table>` : ""}</div>`;
+    }
+    // "highest/lowest since": most recent earlier year whose peak (or low) passed today's value
+    let since = "";
+    if (now != null && annual.length) {
+      const past = annual.filter(a => a[0] < yr).reverse();
+      const hiYear = past.find(a => a[1] >= now), loYear = past.find(a => a[3] <= now);
+      const thisYr = annual.find(a => a[0] === yr);
+      if (now >= r.rec_max) since = `<b>New record high</b> for this gauge (records since ${ym(r.por_start)}).`;
+      else if (now <= r.rec_min) since = `<b>New record low</b> for this gauge (records since ${ym(r.por_start)}).`;
+      else if (hiYear && yr - hiYear[0] >= 2 && (!thisYr || now >= thisYr[1] - 0.001)) since = `Highest level since <b>${ym(hiYear[0] + "-" + String(hiYear[2]).padStart(2, "0"))}</b>.`;
+      else if (loYear && yr - loYear[0] >= 2 && (!thisYr || now <= thisYr[3] + 0.001)) since = `Lowest level since <b>${ym(loYear[0] + "-" + String(loYear[4]).padStart(2, "0"))}</b>.`;
+      else if (!hiYear && past.length) since = `Higher than any time in the last ${past.length} years except ${ym(r.rec_max_m)}.`;
+    }
+    const dMed = nm && now != null ? now - nm[2] : null;
+    const pos = (v) => Math.max(0, Math.min(100, (v - r.rec_min) / ((r.rec_max - r.rec_min) || 1) * 100));
+    const recent = annual.slice(-6).reverse().map(a => `<tr><td>${a[0]}${a[0] === yr ? " <small>so far</small>" : ""}</td><td>${fv(a[1], s.kind)} <small>${MONTHS[a[2] - 1].slice(0, 3)}</small></td><td>${fv(a[3], s.kind)} <small>${MONTHS[a[4] - 1].slice(0, 3)}</small></td><td>${fv(a[5], s.kind)}</td></tr>`).join("");
+    return `<div class="rec"><h4>Long-term record · since ${ym(r.por_start)} (${Math.round(r.n_years)} yrs)</h4>
+      ${since ? `<p class="since">${since}</p>` : ""}
+      <div class="cmp">
+        <div><small>Normal for ${MONTHS[mo]}</small><b>${nm ? fv(nm[2], s.kind) : "—"}</b><small>${nm ? `typical ${fv(nm[1], s.kind)}–${fv(nm[3], s.kind)}` : ""}</small></div>
+        <div><small>Now vs normal</small><b>${dMed != null ? (dMed >= 0 ? "+" : "") + fv(dMed, s.kind) : "—"}</b><small>${esc(s.unit || UNIT[s.kind])}</small></div>
+        <div><small>Long-term average</small><b>${fv(r.por_mean, s.kind)}</b>${now != null ? chg(now - r.por_mean, s.kind) : ""}</div></div>
+      <div class="range">Record low → record high
+        <div class="track">${nm ? `<em style="left:${pos(nm[1])}%;width:${pos(nm[3]) - pos(nm[1])}%"></em>` : ""}${now != null ? `<span style="left:${pos(now)}%"></span>` : ""}</div>
+        <div class="ends"><span>Low ${fv(r.rec_min, s.kind)} · ${ym(r.rec_min_m)}</span><span>High ${fv(r.rec_max, s.kind)} · ${ym(r.rec_max_m)}</span></div>
+        ${nm ? `<small style="color:var(--mute)">Shaded: typical range for ${MONTHS[mo]} (middle half of years)</small>` : ""}</div>
+      ${recent ? `<table class="yrs"><thead><tr><th>Year</th><th>High</th><th>Low</th><th>Average</th></tr></thead><tbody>${recent}</tbody></table>` : ""}</div>`;
+  }
+
   function axisFmt(span) { return v => new Date(v).toLocaleDateString([], span > 3 * DAY ? {month: "short", day: "numeric"} : {hour: "numeric"}); }
   function baseOpts(span, unit) {
     const css = getComputedStyle(document.body), ink = css.getPropertyValue("--mute").trim() || "#5b6670", grid = css.getPropertyValue("--line").trim() || "#e3e7eb";
     return {responsive: true, maintainAspectRatio: false, animation: false, interaction: {mode: "index", intersect: false},
-      plugins: {legend: {labels: {color: ink, boxWidth: 12, font: {family: "Manrope"}}}, tooltip: {callbacks: {title: i => fmtDT(i[0].parsed.x)}}},
+      plugins: {legend: {labels: {color: ink, boxWidth: 12, font: {family: "Manrope"}, filter: i => !String(i.text).startsWith("_")}}, tooltip: {callbacks: {title: i => fmtDT(i[0].parsed.x)}}},
       scales: {x: {type: "linear", ticks: {color: ink, maxTicksLimit: 6, callback: axisFmt(span)}, grid: {color: grid}},
                y: {ticks: {color: ink}, grid: {color: grid}, title: {display: true, text: unit, color: ink}}}};
   }
@@ -685,7 +821,15 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
         options: {...baseOpts(span, "in"), parsing: false}});
       return;
     }
-    charts["c_" + id] = new Chart(el, {type: "line", data: {datasets: [
+    const band = [];
+    const nT = s.kind === "stage" && s.rec?.normals;
+    if (nT) {                                              // typical range (25th–75th percentile) for each calendar month in view
+      const lo = [], hi = [];
+      for (let x = T - span; x <= T + 1; x += Math.max(HOUR, span / 60)) { const n = s.rec.normals[new Date(x).getMonth()]; if (n) { lo.push({x, y: n[1]}); hi.push({x, y: n[3]}); } }
+      band.push({label: "Normal range (middle half of years)", data: hi, borderColor: "transparent", pointRadius: 0, fill: "+1", backgroundColor: "rgba(46,175,95,.16)", stepped: true},
+                {label: "_lo", data: lo, borderColor: "transparent", pointRadius: 0, stepped: true});
+    }
+    charts["c_" + id] = new Chart(el, {type: "line", data: {datasets: [...band,
       {label: "This period", data: rows.map(r => ({x: r.t, y: r.v})), borderColor: s.kind === "flow" ? "#19c3d6" : "#0a74da", borderWidth: 2, pointRadius: 0, tension: 0.2},
       {label: "Same dates last year", data: rowsLY.map(r => ({x: r.t + shift, y: r.v})), borderColor: "#e0782f", borderDash: [5, 4], borderWidth: 1.6, pointRadius: 0, tension: 0.2}]},
       options: {...baseOpts(span, s.unit || UNIT[s.kind]), parsing: false}});
@@ -810,6 +954,8 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
     for (const s of S.stations) { if (!S.bySite.has(s.site)) S.bySite.set(s.site, []); S.bySite.get(s.site).push(s); }
     for (const l of S.bySite.values()) l.sort((a, b) => order[a.kind] - order[b.kind] || a.series.localeCompare(b.series));
     if (!DEMO) for (const l of S.bySite.values()) if (/^L\d|^LZ|LAKE|OKEE/i.test(l[0].site + " " + (l[0].descr || ""))) l.forEach(s => s.lake = 1);
+    if (!S.records) S.records = await loadRecords();
+    for (const s of S.stations) s.rec = S.records[s.series] || null;
   }
   (async () => {
     try {
