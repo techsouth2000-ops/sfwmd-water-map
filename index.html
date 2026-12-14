@@ -573,11 +573,17 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
   const LAKE_C = {x: -80.80, y: 26.95};
   const INTO_LAKE = new Set(["S65E", "S84", "S71", "S72", "S127", "S129", "S131", "S133", "S135", "S2", "S3", "S191"]);
   const OUT_OF_LAKE = new Set(["S308", "S77", "S78", "S79", "S80", "S351", "S352", "S354", "C10A"]);
-  /* ── water moving in canals: dashes run along canal lines next to structures that pass water ── */
-  const CANAL = {paths: [], grid: new Map(), runs: [], dirty: true};
+  /* ── water moving in canals ──
+     The canal lines are joined into one network. From every structure that is passing water, the water's path is
+     traced out along the network (up to 25 km, and only as far as the next flowing structure's reach). Each branch
+     leaving a structure is upstream or downstream: a level gauge along that branch is compared with the structure's
+     headwater and tailwater levels, or, for the lake structures, the branch's side of Lake O decides. Branches where
+     neither works are left still rather than guessed. */
+  const CANAL = {paths: [], X: [], Y: [], adj: [], grid: new Map(), edges: [], sp: null, used: [], dirty: true};
   window.__sfwmd = {S, CANAL, reloadCanals: () => loadCanals()};                               // handy for checking from the browser console
   const kmDist = (a, b) => { const kx = 111.32 * Math.cos((a[1] + b[1]) / 2 * Math.PI / 180); return Math.hypot((a[0] - b[0]) * kx, (a[1] - b[1]) * 110.57); };
   const cellKey = (x, y) => `${Math.floor(x / 0.01)},${Math.floor(y / 0.01)}`;
+  const MAX_KM = 25;
   async function loadCanals() {
     buildFlowItems();
     try {
@@ -585,15 +591,32 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
         outSpatialReference: {wkid: 4326}, maxAllowableOffset: 0.0003, num: 4000});
       CANAL.paths = [];
       for (const f of fs.features) for (const path of f.geometry?.paths || []) if (path.length > 1) CANAL.paths.push(path.map(([x, y]) => [x, y]));
-      CANAL.grid = new Map();
-      CANAL.paths.forEach((path, pi) => path.forEach(([x, y], vi) => { const k = cellKey(x, y); (CANAL.grid.get(k) || CANAL.grid.set(k, []).get(k)).push([pi, vi]); }));
+      buildNetwork();
       buildCanalRuns();
     } catch (e) { console.info("Canal lines not available for animation:", e.message); }
   }
-  function nearVertices(pt, km) {
+  function buildNetwork() {
+    const X = [], Y = [], adj = [], ids = new Map(), grid = new Map(), ends = [];
+    const node = (x, y) => { const k = `${x.toFixed(5)},${y.toFixed(5)}`; let id = ids.get(k);
+      if (id == null) { id = X.length; ids.set(k, id); X.push(x); Y.push(y); adj.push([]); const c = cellKey(x, y); (grid.get(c) || grid.set(c, []).get(c)).push(id); }
+      return id; };
+    const link = (a, b) => { if (a === b || adj[a].some(e => e[0] === b)) return; const d = kmDist([X[a], Y[a]], [X[b], Y[b]]); adj[a].push([b, d]); adj[b].push([a, d]); };
+    for (const path of CANAL.paths) {
+      let prev = null; const first = node(path[0][0], path[0][1]);
+      for (const [x, y] of path) { const id = node(x, y); if (prev != null) link(prev, id); prev = id; }
+      ends.push(first, prev);
+    }
+    Object.assign(CANAL, {X, Y, adj, grid});
+    for (const e of ends) {                                      // join canal ends that meet another canal (within 80 m)
+      let best = null;
+      for (const id of nodesNear([X[e], Y[e]], 0.08)) if (id !== e && !adj[e].some(z => z[0] === id)) { const d = kmDist([X[e], Y[e]], [X[id], Y[id]]); if (!best || d < best[1]) best = [id, d]; }
+      if (best) link(e, best[0]);
+    }
+  }
+  function nodesNear(pt, km) {
     const out = [], r = Math.ceil(km / 1.0) + 1, cx = Math.floor(pt[0] / 0.01), cy = Math.floor(pt[1] / 0.01);
-    for (let i = -r; i <= r; i++) for (let j = -r; j <= r; j++) for (const [pi, vi] of CANAL.grid.get(`${cx + i},${cy + j}`) || []) {
-      const d = kmDist(pt, CANAL.paths[pi][vi]); if (d <= km) out.push([pi, vi, d]); }
+    for (let i = -r; i <= r; i++) for (let j = -r; j <= r; j++) for (const id of CANAL.grid.get(`${cx + i},${cy + j}`) || [])
+      if (kmDist(pt, [CANAL.X[id], CANAL.Y[id]]) <= km) out.push(id);
     return out;
   }
   function headTail(site) {
@@ -601,56 +624,87 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
     const pick = re => { const s = l.find(s => re.test(s.label || "") || re.test(s.series)); const v = s ? valueOf(s) : null; return v != null && v !== 0 ? v : null; };
     return {H: pick(/head|[-#]H$/i), T: pick(/tail|[-#]T$/i)};
   }
-  function stageNear(pt, site, km) {
-    let best = null;
-    for (const s of S.stations) if (s.kind === "stage" && s.site !== site) {
-      const d = kmDist(pt, [s.x, s.y]); if (d > km || (best && d >= best.d)) continue;
-      const v = valueOf(s); if (v != null && v !== 0) best = {d, v};
-    }
-    return best?.v ?? null;
-  }
   function buildCanalRuns() {
-    CANAL.runs = [];
-    if (!CANAL.paths.length || !FLOW.items) { CANAL.dirty = true; return; }
+    const {X, Y, adj} = CANAL, n = X.length;
+    CANAL.edges = []; CANAL.dirty = true;
+    if (!n || !FLOW.items) return;
+    // sources: each flowing structure's nearest canal point
+    const src = [];
     for (const it of FLOW.items) {
       const v = valueOf(it.s) ?? 0, q = Math.abs(v); if (q < FLOWING) continue;
-      const here = [it.s.x, it.s.y], {H, T} = headTail(it.s.site);
-      const best = new Map();                                    // nearest vertex per canal path
-      for (const [pi, vi, d] of nearVertices(here, 0.8)) if (!best.has(pi) || d < best.get(pi)[1]) best.set(pi, [vi, d]);
-      for (const [pi, [vi]] of best) {
-        const path = CANAL.paths[pi];
-        for (const dirStep of [-1, 1]) {
-          const pts = [path[vi]]; let len = 0;
-          for (let k = vi + dirStep; k >= 0 && k < path.length && len < 6; k += dirStep) { len += kmDist(pts.at(-1), path[k]); pts.push(path[k]); }
-          if (len < 0.3) continue;
-          const far = pts.at(-1);
-          let downstream = null;                                  // is this stretch below the structure?
-          const g = stageNear(far, it.s.site, 2.5);
-          if (H != null && T != null && Math.abs(H - T) >= 0.1 && g != null) downstream = Math.abs(g - T) < Math.abs(g - H);
-          else if (it.dir) { const lakeSide = kmDist(far, [LAKE_C.x, LAKE_C.y]) < kmDist(here, [LAKE_C.x, LAKE_C.y]); downstream = (it.dir * Math.sign(v) > 0) ? lakeSide : !lakeSide; }
-          if (downstream == null) continue;
-          CANAL.runs.push({pts: downstream ? pts : pts.slice().reverse(), q, sp: null});
-        }
-      }
+      let best = null; for (const id of nodesNear([it.s.x, it.s.y], 1.2)) { const d = kmDist([it.s.x, it.s.y], [X[id], Y[id]]); if (!best || d < best[1]) best = [id, d]; }
+      if (best) src.push({it, v, q, node: best[0], ...headTail(it.s.site)});
     }
-    CANAL.dirty = true;
+    if (!src.length) return;
+    // multi-source shortest paths: every canal point goes to the nearest flowing structure along the canals
+    const dist = new Float64Array(n).fill(Infinity), owner = new Int32Array(n).fill(-1), parent = new Int32Array(n).fill(-1), branch = new Int32Array(n).fill(-1);
+    const heap = []; const push = (d, v) => { heap.push([d, v]); let i = heap.length - 1; while (i) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
+    const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i;
+      if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === i) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m; } } return top; };
+    src.forEach((o, k) => { if (dist[o.node] > 0) { dist[o.node] = 0; owner[o.node] = k; push(0, o.node); } });
+    while (heap.length) {
+      const [d, u] = pop(); if (d > dist[u]) continue;
+      for (const [v, w] of adj[u]) { const nd = d + w; if (nd < dist[v] && nd <= MAX_KM) {
+        dist[v] = nd; owner[v] = owner[u]; parent[v] = u; branch[v] = parent[u] === -1 ? v : branch[u]; push(nd, v); } }
+    }
+    // which way does each branch run? group points by (structure, first step out)
+    const groups = new Map();
+    for (let v = 0; v < n; v++) if (owner[v] >= 0 && parent[v] >= 0) { const k = owner[v] * 1e7 + branch[v]; (groups.get(k) || groups.set(k, []).get(k)).push(v); }
+    const stg = S.stations.filter(s => s.kind === "stage").map(s => ({s, v: valueOf(s)})).filter(o => o.v != null && o.v !== 0);
+    const sgrid = new Map(); for (const o of stg) { const c = cellKey(o.s.x, o.s.y); (sgrid.get(c) || sgrid.set(c, []).get(c)).push(o); }
+    const gaugeNear = (pt, site) => { const cx = Math.floor(pt[0] / 0.01), cy = Math.floor(pt[1] / 0.01); let best = null;
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const o of sgrid.get(`${cx + i},${cy + j}`) || []) {
+        if (o.s.site === site) continue; const d = kmDist(pt, [o.s.x, o.s.y]); if (d <= 0.6 && (!best || d < best[1])) best = [o.v, d]; }
+      return best?.[0] ?? null; };
+    const dirOf = new Map();
+    for (const [k, nodes] of groups) {
+      const o = src[Math.floor(k / 1e7)]; nodes.sort((a, b) => dist[a] - dist[b]);
+      let down = null;
+      if (o.H != null && o.T != null && Math.abs(o.H - o.T) >= 0.1) {
+        for (const v of nodes) { if (dist[v] < 1.5) continue; if (dist[v] > 12) break;
+          const g = gaugeNear([X[v], Y[v]], o.it.s.site); if (g != null) { down = Math.abs(g - o.T) < Math.abs(g - o.H); break; } }
+      }
+      if (down == null && o.it.dir) {
+        const far = nodes.find(v => dist[v] >= 2) ?? nodes.at(-1), here = [o.it.s.x, o.it.s.y];
+        const lakeSide = kmDist([X[far], Y[far]], [LAKE_C.x, LAKE_C.y]) < kmDist(here, [LAKE_C.x, LAKE_C.y]);
+        down = (o.it.dir * Math.sign(o.v) > 0) ? lakeSide : !lakeSide;
+      }
+      if (down != null) dirOf.set(k, down ? 1 : -1);
+    }
+    const used = new Set();
+    for (const [k, nodes] of groups) { const dir = dirOf.get(k); if (!dir) continue; const o = src[Math.floor(k / 1e7)];
+      for (const v of nodes) { const u = parent[v]; CANAL.edges.push({u, v, d0: dist[u], dir, q: o.q}); used.add(u); used.add(v); } }
+    CANAL.used = [...used];
   }
   function drawCanalRuns(ctx, t, w, h) {
+    const {X, Y} = CANAL;
     if (CANAL.dirty || !view.stationary) {
-      for (const r of CANAL.runs) r.sp = r.pts.map(([x, y]) => { const a = view.toScreen(new Point({longitude: x, latitude: y, z: 0})); return a ? [a.x, a.y] : null; });
-      CANAL.dirty = false;
+      const sp = new Map();
+      for (const id of CANAL.used) { const a = view.toScreen(new Point({longitude: X[id], latitude: Y[id], z: 0})); if (a) sp.set(id, [a.x, a.y]); }
+      const c = view.toScreen(new Point({longitude: LAKE_C.x, latitude: LAKE_C.y - 0.5})), c2 = view.toScreen(new Point({longitude: LAKE_C.x + 0.0101, latitude: LAKE_C.y - 0.5}));
+      CANAL.pxkm = c && c2 ? Math.hypot(c2.x - c.x, c2.y - c.y) : 10; CANAL.sp = sp; CANAL.dirty = false;
     }
-    for (const r of CANAL.runs) {
-      const sp = r.sp; if (!sp || sp.some(p => !p)) continue;
-      if (sp.every(([x, y]) => x < -50 || y < -50 || x > w + 50 || y > h + 50)) continue;
-      const mag = Math.log10(r.q + 1), rgb = flowColor(r.q).join(",");
-      ctx.beginPath(); ctx.moveTo(sp[0][0], sp[0][1]); for (let i = 1; i < sp.length; i++) ctx.lineTo(sp[i][0], sp[i][1]);
-      ctx.setLineDash([]); ctx.strokeStyle = `rgba(${rgb},0.22)`; ctx.lineWidth = 3 + mag; ctx.stroke();
-      ctx.setLineDash([7 + mag * 2, 14]); ctx.lineDashOffset = -t * (22 + mag * 16);
-      ctx.strokeStyle = `rgba(${rgb},0.95)`; ctx.lineWidth = 1.6 + mag * 0.6; ctx.stroke();
+    const sp = CANAL.sp; if (!sp) return;
+    const on = p => p && p[0] > -40 && p[1] > -40 && p[0] < w + 40 && p[1] < h + 40;
+    // faint channel glow, then dashes whose pattern is continuous along the canal and moves with the water
+    for (const e of CANAL.edges) {
+      const a = sp.get(e.u), b = sp.get(e.v); if (!a || !b || (!on(a) && !on(b))) continue;
+      const mag = Math.log10(e.q + 1), rgb = flowColor(e.q).join(",");
+      ctx.setLineDash([]); ctx.strokeStyle = `rgba(${rgb},0.18)`; ctx.lineWidth = 3 + mag;
+      ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+    }
+    const speed = 28;                                              // px per second
+    for (const e of CANAL.edges) {
+      const a = sp.get(e.u), b = sp.get(e.v); if (!a || !b || (!on(a) && !on(b))) continue;
+      const mag = Math.log10(e.q + 1), rgb = flowColor(e.q).join(",");
+      ctx.setLineDash([6 + mag * 2, 12]); ctx.lineDashOffset = e.d0 * CANAL.pxkm * 1 - e.dir * t * (speed + mag * 10);
+      ctx.strokeStyle = `rgba(${rgb},0.95)`; ctx.lineWidth = 1.6 + mag * 0.5;
+      // draw from parent to child; downstream (+1) water moves away from the structure, upstream (−1) toward it
+      ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
     }
     ctx.setLineDash([]); ctx.lineDashOffset = 0;
   }
+
   function buildFlowItems() {                              // one item per site: its largest flow series
     const bySite = new Map();
     for (const s of S.stations) if (s.kind === "flow") {
