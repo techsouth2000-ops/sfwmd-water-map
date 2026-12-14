@@ -585,7 +585,7 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
   window.__sfwmd = {S, CANAL, reloadCanals: () => loadCanals()};                               // handy for checking from the browser console
   const kmDist = (a, b) => { const kx = 111.32 * Math.cos((a[1] + b[1]) / 2 * Math.PI / 180); return Math.hypot((a[0] - b[0]) * kx, (a[1] - b[1]) * 110.57); };
   const cellKey = (x, y) => `${Math.floor(x / 0.01)},${Math.floor(y / 0.01)}`;
-  const MAX_KM = 15, CANAL_MIN_CFS = 25;
+  const MAX_KM = 20, CANAL_MIN_CFS = 25;
   async function loadCanals() {
     buildFlowItems();
     try {
@@ -656,14 +656,14 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
     const sgrid = new Map(); for (const o of stg) { const c = cellKey(o.s.x, o.s.y); (sgrid.get(c) || sgrid.set(c, []).get(c)).push(o); }
     const gaugeNear = (pt, site) => { const cx = Math.floor(pt[0] / 0.01), cy = Math.floor(pt[1] / 0.01); let best = null;
       for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const o of sgrid.get(`${cx + i},${cy + j}`) || []) {
-        if (o.s.site === site) continue; const d = kmDist(pt, [o.s.x, o.s.y]); if (d <= 0.6 && (!best || d < best[1])) best = [o.v, d]; }
+        if (o.s.site === site) continue; const d = kmDist(pt, [o.s.x, o.s.y]); if (d <= 1.0 && (!best || d < best[1])) best = [o.v, d]; }
       return best?.[0] ?? null; };
     const dirOf = new Map();
     for (const [k, nodes] of groups) {
       const o = src[Math.floor(k / 1e7)]; nodes.sort((a, b) => dist[a] - dist[b]);
       let down = null;
       if (o.H != null && o.T != null && Math.abs(o.H - o.T) >= 0.1) {
-        for (const v of nodes) { if (dist[v] < 1.5) continue; if (dist[v] > 12) break;
+        for (const v of nodes) { if (dist[v] < 0.8) continue;
           const g = gaugeNear([X[v], Y[v]], o.it.s.site); if (g != null) { down = Math.abs(g - o.T) < Math.abs(g - o.H); break; } }
       }
       if (down == null && o.it.dir) {
@@ -672,6 +672,12 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
         down = (o.it.dir * Math.sign(o.v) > 0) ? lakeSide : !lakeSide;
       }
       if (down != null) dirOf.set(k, down ? 1 : -1);
+    }
+    // water passes through a structure: if one side is known, a single other side runs the opposite way
+    const bySrc = new Map(); for (const k of groups.keys()) { const o = Math.floor(k / 1e7); (bySrc.get(o) || bySrc.set(o, []).get(o)).push(k); }
+    for (const ks of bySrc.values()) {
+      const known = ks.filter(k => dirOf.has(k)), unknown = ks.filter(k => !dirOf.has(k));
+      if (known.length && unknown.length === 1 && known.every(k => dirOf.get(k) === dirOf.get(known[0]))) dirOf.set(unknown[0], -dirOf.get(known[0]));
     }
     // join tree edges into long polylines (one stroke each) so drawing stays fast
     const kids = new Map(), keep = new Uint8Array(n), dirN = new Int8Array(n), qN = new Float64Array(n);
