@@ -772,7 +772,7 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
     setStatus(); drawPoints(); renderList();
     if (S.selected && !opts.keepPanel) selectSite(S.selected, true);
     if ($("#pBrief").classList.contains("on")) {
-      if (S.playing) { if (!S.briefT) S.briefT = setTimeout(() => { S.briefT = null; renderBriefing(); }, 2500); }   // replaying: refresh every few seconds
+      if (S.playing) { if (!S.briefT && !BRIEF.busy) S.briefT = setTimeout(() => { S.briefT = null; renderBriefing(); }, 1500); }   // replaying: refresh every few seconds
       else { clearTimeout(S.briefT); S.briefT = setTimeout(() => { S.briefT = null; renderBriefing(); }, 200); } }
   }
   function setStatus() {
@@ -1111,13 +1111,13 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
     const [x0, y0, x1, y1] = EAA_BOX, T = S.live ? Date.now() : S.when, d = new Date(T), mo = d.getMonth(), day = d.getDate();
     const g = S.stations.filter(s => s.kind === "rain" && s.x > x0 && s.x < x1 && s.y > y0 && s.y < y1);
     if (!g.length) return null;
-    const key = `${floorHour(T)}`;
-    if (RAINC.key !== key) {
-      const names = g.map(s => s.series);
+    if (!(RAINC.w && T - 30 * DAY >= RAINC.w[0] && T <= RAINC.w[1] && (!S.live || Date.now() - RAINC.at < 15 * 6e4))) {
+      const names = g.map(s => s.series), R = S.range?.user ? S.range : null;
+      const w0 = Math.max(Date.now() - CONFIG.hourlyKeepDays * DAY, Math.min(T, R ? R.a : T) - 30 * DAY), w1 = Math.max(T, R ? R.b : T);
       const [hr, dly] = await Promise.all([
-        Date.now() - T < CONFIG.hourlyKeepDays * DAY ? DATA.hourly(names, T - 30 * DAY, T) : [],
-        DATA.daily(`series IN (${inList(names)})`, Date.UTC(d.getFullYear() - 1, 0, 1), T).catch(() => [])]);
-      Object.assign(RAINC, {key, hr, dly});
+        Date.now() - T < CONFIG.hourlyKeepDays * DAY ? DATA.hourly(names, w0, w1) : [],
+        DATA.daily(`series IN (${inList(names)})`, Date.UTC(d.getFullYear() - 1, 0, 1), w1).catch(() => [])]);
+      Object.assign(RAINC, {w: [w0, w1], hr, dly, at: Date.now()});
     }
     const per = g.map(s => {
       const rows = RAINC.hr.filter(r => r.series === s.series && r.t > T - 30 * DAY && r.t <= T);
@@ -1240,6 +1240,10 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
   }
   const BRIEF = {};
   async function renderBriefing() {
+    BRIEF.busy = true;
+    try { await renderBriefing1(); } finally { BRIEF.busy = false; }
+  }
+  async function renderBriefing1() {
     const el = $("#pBrief");
     if (!S.stations?.length) { el.innerHTML = `<p class="sub">Waiting for station data…</p>`; return; }
     const T = S.live ? Date.now() : S.when, myTurn = (BRIEF.n = (BRIEF.n || 0) + 1);
@@ -1381,7 +1385,7 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
     $("#play").textContent = "❚❚ Pause"; $("#play2").textContent = "❚❚"; $("#play").setAttribute("aria-pressed", "true");
     if (fromStart || S.live || S.when >= R.b - R.step || S.when < R.a) S.when = R.a - R.step;
     const step = async () => { if (!S.playing) return; const nxt = floorHour(S.when) + R.step;
-      if (nxt > R.b) return stopPlay();
+      if (nxt > R.b) { stopPlay(); if ($("#pBrief").classList.contains("on")) renderBriefing(); return; }
       await setWhen(nxt >= Date.now() - HOUR ? Date.now() : nxt, {keepPanel: true}); S.playing = setTimeout(step, R.step >= DAY ? 900 : 450); };
     S.playing = setTimeout(step, 10);
   }
