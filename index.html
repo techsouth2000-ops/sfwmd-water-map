@@ -35,6 +35,13 @@ header h1{font-size:19px;line-height:1.1;margin:0;font-weight:800;letter-spacing
 .seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
 .btn{border:1px solid var(--line);background:var(--panel);border-radius:10px;height:38px;padding:0 12px;font-weight:600}
 .btn.primary{background:var(--water);border-color:var(--water);color:#fff}
+.popwrap{position:relative}
+.pop{position:absolute;right:0;top:44px;z-index:20;width:330px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;box-shadow:0 12px 32px rgba(0,0,0,.35)}
+.pop .fld{display:grid;gap:4px;font-size:13px;font-weight:600;margin-top:10px}
+.pop input{height:38px;border:1px solid var(--line);border-radius:10px;padding:0 10px;background:var(--panel);font-size:16px}
+.period{border:1px solid var(--water);border-radius:14px;padding:12px 14px;margin-bottom:16px;background:color-mix(in srgb,var(--water) 7%,transparent)}
+.period h3{margin:0 0 8px}
+.ptab{width:100%;border-collapse:collapse;font-size:13px;margin-top:6px}.ptab th,.ptab td{text-align:left;padding:4px 4px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}.ptab th{color:var(--mute);font-weight:600}
 #when{height:38px;border:1px solid var(--line);border-radius:10px;padding:0 10px;background:var(--panel);font-size:16px}
 </style>
 <div id="app">
@@ -50,6 +57,16 @@ header h1{font-size:19px;line-height:1.1;margin:0;font-weight:800;letter-spacing
     </div>
     <input id="when" type="datetime-local" aria-label="Query date and time">
     <button class="btn" id="play" aria-pressed="false">▶ Play</button>
+    <div class="popwrap"><button class="btn" id="periodBtn" aria-expanded="false" aria-controls="periodPop">Period…</button>
+      <div id="periodPop" class="pop" hidden>
+        <b>Replay a period</b>
+        <p class="sub" style="margin:4px 0 8px">Pick a timeframe. The Briefing sums it up and the map replays it.</p>
+        <div class="chips" id="pChips"><button data-d="1">24 hours</button><button data-d="3">3 days</button><button data-d="7">7 days</button><button data-d="30">30 days</button><button data-d="45">45 days</button></div>
+        <label class="fld">From<input type="datetime-local" id="pFrom"></label>
+        <label class="fld">To<input type="datetime-local" id="pTo"></label>
+        <p class="sub" id="pNote" style="margin:6px 0 10px"></p>
+        <div style="display:flex;gap:8px"><button class="btn primary" id="pGo">Show briefing &amp; replay</button><button class="btn" id="pClear">Clear</button></div>
+      </div></div>
     <button class="btn primary" id="now">Now</button>
     <div class="seg" role="group" aria-label="View">
       <button id="v2d" aria-pressed="true">2D</button><button id="v3d" aria-pressed="false">3D</button>
@@ -187,12 +204,14 @@ th{font-weight:700;color:var(--mute);cursor:pointer;user-select:none}
       <div class="opt"><label for="lRain">Rain gauges</label><input type="checkbox" id="lRain" checked></div>
       <div class="opt"><label for="lCanals">Canals</label><input type="checkbox" id="lCanals" checked></div>
       <div class="opt"><label for="lParticles">Flow animation</label><input type="checkbox" id="lParticles" checked></div>
+      <div class="opt"><label for="lCanalFlow">Water moving in canals</label><input type="checkbox" id="lCanalFlow" checked></div>
       <div class="opt"><label for="lLabels">Value labels</label><input type="checkbox" id="lLabels" checked></div>
       <div class="opt"><label for="speed">Flow animation speed</label><input type="range" id="speed" min="0.2" max="3" step="0.1" value="1"></div>
       <div class="opt"><label for="exag">3D bar height (flow)</label><input type="range" id="exag" min="0.3" max="3" step="0.1" value="1"></div>
       <div class="opt"><label for="basemap">Basemap</label>
         <select id="basemap"><option value="dark-gray-vector">Dark</option><option value="gray-vector">Light gray</option><option value="hybrid">Satellite</option><option value="topo-vector">Topographic</option></select></div>
-      <p class="sub" style="margin-top:14px">Arrows show direction only where it is certain: structures that move water into or out of Lake Okeechobee (negative flow reverses the arrow). Other structures that are passing water pulse in place.</p>
+      <p class="sub" style="margin-top:14px">Arrows show direction only where it is certain: structures that move water into or out of Lake Okeechobee (negative flow reverses the arrow). Other structures that are passing water pulse in place.<br><br>
+      Moving dashes along a canal mean a structure next to it is passing water. The direction comes from the structure's headwater and tailwater levels (water runs from the high side to the low side), or from whether it feeds or drains Lake O. Where that can't be worked out, the canal isn't animated.</p>
     </section>
   </aside>
 </div>
@@ -394,8 +413,8 @@ async function valuesAt(t, series) {
 /* ───────────── App state ───────────── */
 const S = {
   stations: [], bySite: new Map(), bySeries: new Map(), when: null, live: true, values: {}, values1y: {}, rain24: {},
-  selected: null, view3d: false, playing: null, show: {stage: true, flow: true, rain: true, labels: true, particles: true},
-  speed: 1, exag: 1, rainDaily: null, rainFocus: false
+  selected: null, view3d: false, playing: null, show: {stage: true, flow: true, rain: true, labels: true, particles: true, canalFlow: true},
+  speed: 1, exag: 1, rainDaily: null, rainFocus: false, range: null
 };
 
 require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView", "esri/layers/GraphicsLayer",
@@ -543,7 +562,7 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
       }
     }
     points.addMany(gs); labels.addMany(ls);
-    if (S.stations.length) buildFlowItems();
+    if (S.stations.length) { buildFlowItems(); buildCanalRuns(); }
     renderLegend();
   }
 
@@ -554,7 +573,84 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
   const LAKE_C = {x: -80.80, y: 26.95};
   const INTO_LAKE = new Set(["S65E", "S84", "S71", "S72", "S127", "S129", "S131", "S133", "S135", "S2", "S3", "S191"]);
   const OUT_OF_LAKE = new Set(["S308", "S77", "S78", "S79", "S80", "S351", "S352", "S354", "C10A"]);
-  async function loadCanals() { buildFlowItems(); }
+  /* ── water moving in canals: dashes run along canal lines next to structures that pass water ── */
+  const CANAL = {paths: [], grid: new Map(), runs: [], dirty: true};
+  window.__sfwmd = {S, CANAL, reloadCanals: () => loadCanals()};                               // handy for checking from the browser console
+  const kmDist = (a, b) => { const kx = 111.32 * Math.cos((a[1] + b[1]) / 2 * Math.PI / 180); return Math.hypot((a[0] - b[0]) * kx, (a[1] - b[1]) * 110.57); };
+  const cellKey = (x, y) => `${Math.floor(x / 0.01)},${Math.floor(y / 0.01)}`;
+  async function loadCanals() {
+    buildFlowItems();
+    try {
+      const fs = await canals.queryFeatures({where: "HYDRO_ORDER = 'PRIMARY'", geometry: home, returnGeometry: true, outFields: ["NAME"],
+        outSpatialReference: {wkid: 4326}, maxAllowableOffset: 0.0003, num: 4000});
+      CANAL.paths = [];
+      for (const f of fs.features) for (const path of f.geometry?.paths || []) if (path.length > 1) CANAL.paths.push(path.map(([x, y]) => [x, y]));
+      CANAL.grid = new Map();
+      CANAL.paths.forEach((path, pi) => path.forEach(([x, y], vi) => { const k = cellKey(x, y); (CANAL.grid.get(k) || CANAL.grid.set(k, []).get(k)).push([pi, vi]); }));
+      buildCanalRuns();
+    } catch (e) { console.info("Canal lines not available for animation:", e.message); }
+  }
+  function nearVertices(pt, km) {
+    const out = [], r = Math.ceil(km / 1.0) + 1, cx = Math.floor(pt[0] / 0.01), cy = Math.floor(pt[1] / 0.01);
+    for (let i = -r; i <= r; i++) for (let j = -r; j <= r; j++) for (const [pi, vi] of CANAL.grid.get(`${cx + i},${cy + j}`) || []) {
+      const d = kmDist(pt, CANAL.paths[pi][vi]); if (d <= km) out.push([pi, vi, d]); }
+    return out;
+  }
+  function headTail(site) {
+    const l = (S.bySite.get(site) || []).filter(s => s.kind === "stage");
+    const pick = re => { const s = l.find(s => re.test(s.label || "") || re.test(s.series)); const v = s ? valueOf(s) : null; return v != null && v !== 0 ? v : null; };
+    return {H: pick(/head|[-#]H$/i), T: pick(/tail|[-#]T$/i)};
+  }
+  function stageNear(pt, site, km) {
+    let best = null;
+    for (const s of S.stations) if (s.kind === "stage" && s.site !== site) {
+      const d = kmDist(pt, [s.x, s.y]); if (d > km || (best && d >= best.d)) continue;
+      const v = valueOf(s); if (v != null && v !== 0) best = {d, v};
+    }
+    return best?.v ?? null;
+  }
+  function buildCanalRuns() {
+    CANAL.runs = [];
+    if (!CANAL.paths.length || !FLOW.items) { CANAL.dirty = true; return; }
+    for (const it of FLOW.items) {
+      const v = valueOf(it.s) ?? 0, q = Math.abs(v); if (q < FLOWING) continue;
+      const here = [it.s.x, it.s.y], {H, T} = headTail(it.s.site);
+      const best = new Map();                                    // nearest vertex per canal path
+      for (const [pi, vi, d] of nearVertices(here, 0.8)) if (!best.has(pi) || d < best.get(pi)[1]) best.set(pi, [vi, d]);
+      for (const [pi, [vi]] of best) {
+        const path = CANAL.paths[pi];
+        for (const dirStep of [-1, 1]) {
+          const pts = [path[vi]]; let len = 0;
+          for (let k = vi + dirStep; k >= 0 && k < path.length && len < 6; k += dirStep) { len += kmDist(pts.at(-1), path[k]); pts.push(path[k]); }
+          if (len < 0.3) continue;
+          const far = pts.at(-1);
+          let downstream = null;                                  // is this stretch below the structure?
+          const g = stageNear(far, it.s.site, 2.5);
+          if (H != null && T != null && Math.abs(H - T) >= 0.1 && g != null) downstream = Math.abs(g - T) < Math.abs(g - H);
+          else if (it.dir) { const lakeSide = kmDist(far, [LAKE_C.x, LAKE_C.y]) < kmDist(here, [LAKE_C.x, LAKE_C.y]); downstream = (it.dir * Math.sign(v) > 0) ? lakeSide : !lakeSide; }
+          if (downstream == null) continue;
+          CANAL.runs.push({pts: downstream ? pts : pts.slice().reverse(), q, sp: null});
+        }
+      }
+    }
+    CANAL.dirty = true;
+  }
+  function drawCanalRuns(ctx, t, w, h) {
+    if (CANAL.dirty || !view.stationary) {
+      for (const r of CANAL.runs) r.sp = r.pts.map(([x, y]) => { const a = view.toScreen(new Point({longitude: x, latitude: y, z: 0})); return a ? [a.x, a.y] : null; });
+      CANAL.dirty = false;
+    }
+    for (const r of CANAL.runs) {
+      const sp = r.sp; if (!sp || sp.some(p => !p)) continue;
+      if (sp.every(([x, y]) => x < -50 || y < -50 || x > w + 50 || y > h + 50)) continue;
+      const mag = Math.log10(r.q + 1), rgb = flowColor(r.q).join(",");
+      ctx.beginPath(); ctx.moveTo(sp[0][0], sp[0][1]); for (let i = 1; i < sp.length; i++) ctx.lineTo(sp[i][0], sp[i][1]);
+      ctx.setLineDash([]); ctx.strokeStyle = `rgba(${rgb},0.22)`; ctx.lineWidth = 3 + mag; ctx.stroke();
+      ctx.setLineDash([7 + mag * 2, 14]); ctx.lineDashOffset = -t * (22 + mag * 16);
+      ctx.strokeStyle = `rgba(${rgb},0.95)`; ctx.lineWidth = 1.6 + mag * 0.6; ctx.stroke();
+    }
+    ctx.setLineDash([]); ctx.lineDashOffset = 0;
+  }
   function buildFlowItems() {                              // one item per site: its largest flow series
     const bySite = new Map();
     for (const s of S.stations) if (s.kind === "flow") {
@@ -588,9 +684,10 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
     ctx.clearRect(0, 0, w, h);
     const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (S.show.particles && S.show.flow && !S.rainFocus && view.ready && FLOW.items) {
-      if (FLOW.dirty || !view.stationary) project();
+      if (FLOW.dirty || !view.stationary) { project(); CANAL.dirty = true; }
       const t = reduce ? 0 : now / 1000 * S.speed;
       ctx.lineCap = "round"; ctx.lineJoin = "round";
+      if (S.show.canalFlow) drawCanalRuns(ctx, t, w, h);
       ctx.font = "700 11px Manrope, system-ui, sans-serif";
       for (const it of FLOW.items) {
         if (!it.p) continue;
@@ -648,7 +745,7 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
       `<div class="row" style="margin-top:4px"><b>Flow (cfs)</b></div>
        <div class="row">${sw([25,215,235])}under 500 &nbsp;${sw([255,216,74])}500–2,000 &nbsp;${sw([255,140,40])}2,000+</div>
        <div class="row" style="font-size:12px;color:var(--mute)">${S.view3d ? "Bar height = flow. Taller = more water moving. Levels and rain lie flat." :
-         "Arrows: water moving into or out of Lake O. Pulsing rings: other structures passing water. Gray: closed."}</div>`);
+         "Arrows: water moving into or out of Lake O. Pulsing rings: other structures passing water. Moving dashes: water running along the canal. Gray: closed."}</div>`);
   }
 
   /* ───────────── Time handling ───────────── */
@@ -674,7 +771,9 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
     }
     setStatus(); drawPoints(); renderList();
     if (S.selected && !opts.keepPanel) selectSite(S.selected, true);
-    if ($("#pBrief").classList.contains("on")) { clearTimeout(S.briefT); S.briefT = setTimeout(renderBriefing, S.playing ? 1200 : 200); }
+    if ($("#pBrief").classList.contains("on")) {
+      if (S.playing) { if (!S.briefT) S.briefT = setTimeout(() => { S.briefT = null; renderBriefing(); }, 2500); }   // replaying: refresh every few seconds
+      else { clearTimeout(S.briefT); S.briefT = setTimeout(() => { S.briefT = null; renderBriefing(); }, 200); } }
   }
   function setStatus() {
     const newest = Math.max(...S.stations.map(s => s.cur_time || 0));
@@ -1050,6 +1149,95 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
     return {inn, out, tin: sum(inn.map(x => x[1])), tout: sum(out.map(x => x[1])), known};
   }
 
+  /* ── period summary: what happened between two times ── */
+  const PERIOD = {key: null, data: null, busy: null};
+  const AF_PER_CFS_DAY = 1.9835;                              // 1 cfs for a day ≈ 1.98 acre-feet
+  async function periodSummary(a, b) {
+    const key = `${a}-${b}`;
+    if (PERIOD.key === key && PERIOD.data) return PERIOD.data;
+    if (PERIOD.busy?.key === key) return PERIOD.busy.p;
+    const p = (async () => {
+      const [x0, y0, x1, y1] = EAA_BOX;
+      const rainS = S.stations.filter(s => s.kind === "rain" && s.x > x0 && s.x < x1 && s.y > y0 && s.y < y1).map(s => s.series);
+      const flowS = [...LAKE_IN, ...LAKE_OUT].flatMap(n => (S.bySite.get(n) || []).filter(s => s.kind === "flow").map(s => s.series));
+      const placeS = PLACES.flatMap(pl => pl.series);
+      const hourly = Date.now() - a < CONFIG.hourlyKeepDays * DAY - HOUR;
+      const names = [...new Set([...placeS, ...flowS, ...rainS])];
+      let rows = [];
+      if (hourly) rows = await DATA.hourly(names, a, b);
+      else rows = (await DATA.daily(`series IN (${inList(names)})`, a, b)).map(r => ({series: r.series, t: r.d, v: r.kind === "rain" ? r.v_sum : r.v_mean}));
+      const by = new Map(); for (const r of rows) if (r.v != null) (by.get(r.series) || by.set(r.series, []).get(r.series)).push(r);
+      for (const l of by.values()) l.sort((p, q) => p.t - q.t);
+      const covered = l => l?.length && l[0].t <= a + (hourly ? 3 * HOUR : 1.5 * DAY) && l.at(-1).t >= b - (hourly ? 3 * HOUR : 1.5 * DAY);
+      const out = {a, b, hourly, days: (b - a) / DAY};
+      // canals: average the gauges at each time step, then start / end / low / high
+      out.places = PLACES.map(pl => {
+        const m = new Map();
+        for (const n of pl.series) for (const r of by.get(n) || []) if (r.v !== 0) (m.get(r.t) || m.set(r.t, []).get(r.t)).push(r.v);
+        const ts = [...m.keys()].sort((p, q) => p - q).map(t => [t, mean(m.get(t))]);
+        if (ts.length < 2) return {pl};
+        const lo = ts.reduce((p, c) => c[1] < p[1] ? c : p), hi = ts.reduce((p, c) => c[1] > p[1] ? c : p);
+        return {pl, start: ts[0], end: ts.at(-1), lo, hi};
+      });
+      // rain: total per gauge, averaged over gauges that cover the whole period
+      const g = rainS.map(n => by.get(n)).filter(covered);
+      if (g.length >= 3) {
+        out.rain = mean(g.map(l => sum(l.map(r => r.v || 0))));
+        out.rainN = g.length;
+        const day = new Map();
+        for (const l of g) for (const r of l) { const k = localDayKey(r.t); day.set(k, (day.get(k) || 0) + (r.v || 0) / g.length); }
+        out.wettest = [...day].sort((p, q) => q[1] - p[1])[0];
+        const wn = rainS.map(n => S.bySeries.get(n)).filter(s => s?.rec?.normals?.every(Boolean));
+        if (wn.length) {
+          const dim = t => new Date(new Date(t).getFullYear(), new Date(t).getMonth() + 1, 0).getDate();
+          out.rainNormal = mean(wn.map(s => { let tot = 0; for (let t = a; t < b; t += DAY) tot += s.rec.normals[new Date(t).getMonth()][5] / dim(t) * Math.min(1, (b - t) / DAY); return tot; }));
+        }
+      }
+      // flow into / out of the lake: average cfs at each structure over the period
+      const siteMean = n => { let best = null;
+        for (const s of (S.bySite.get(n) || []).filter(s => s.kind === "flow")) { const l = by.get(s.series); if (!covered(l)) continue;
+          const m = mean(l.map(r => r.v)); if (best == null || Math.abs(m) > Math.abs(best)) best = m; }
+        return best; };
+      const ins = LAKE_IN.map(n => [n, siteMean(n)]).filter(([, m]) => m != null), outs = LAKE_OUT.map(n => [n, siteMean(n)]).filter(([, m]) => m != null);
+      out.flowKnown = ins.length + outs.length;
+      out.qin = sum(ins.map(([, m]) => Math.max(0, m))); out.qout = sum(outs.map(([, m]) => Math.max(0, m)));
+      out.topIn = ins.sort((p, q) => q[1] - p[1])[0]; out.topOut = outs.sort((p, q) => q[1] - p[1])[0];
+      // Lake O from the Corps: hourly for short periods, daily otherwise
+      try {
+        const lk = out.days <= 62 ? await cwms("Okeechobee-8Station.Elev.Ave.~1Hour.1Hour.DCP-Computed", a, b)
+                                  : await cwms("Okeechobee.Elev.Ave.~1Day.1Day.Best-SAJ-POR", a, b);
+        if (lk.length > 1) out.lake = {start: lk[0], end: lk.at(-1), lo: lk.reduce((p, c) => c[1] < p[1] ? c : p), hi: lk.reduce((p, c) => c[1] > p[1] ? c : p)};
+      } catch (e) { out.lakeErr = e.message; }
+      PERIOD.key = key; PERIOD.data = out; PERIOD.busy = null;
+      return out;
+    })();
+    PERIOD.busy = {key, p};
+    return p;
+  }
+  function periodHTML(P) {
+    const D = t => new Date(t).toLocaleDateString([], {month: "short", day: "numeric"}), DT = t => P.days <= 3 ? fmtDT(t) : D(t);
+    const span = P.days < 1.5 ? `${Math.round(P.days * 24)} hours` : `${Math.round(P.days)} days`;
+    const L = [];
+    if (P.lake) { const c = P.lake.end[1] - P.lake.start[1];
+      L.push(`<b>Lake O</b> went from ${fmt2(P.lake.start[1])} to <b>${fmt2(P.lake.end[1])} ft</b> (${Math.abs(c) < 0.005 ? "no change" : `${c > 0 ? "up" : "down"} ${Math.abs(c).toFixed(2)} ft`}). High ${fmt2(P.lake.hi[1])} on ${esc(DT(P.lake.hi[0]))}, low ${fmt2(P.lake.lo[1])} on ${esc(DT(P.lake.lo[0]))}.`); }
+    else if (P.lakeErr) L.push(`Couldn't reach the Corps' Lake O data (${esc(P.lakeErr)}).`);
+    if (P.rain != null) L.push(`<b>Rain in the EAA</b> averaged <b>${fmt2(P.rain)} in</b> across ${P.rainN} gauges` +
+      (P.rainNormal ? ` — <b>${pct(P.rain / P.rainNormal * 100)} of normal</b> for these dates (about ${fmt2(P.rainNormal)} in)` : "") +
+      (P.wettest && P.wettest[1] > 0.01 ? `. Wettest day: ${esc(fmtDayKey(P.wettest[0]))}, ${fmt2(P.wettest[1])} in.` : ". No measurable rain."));
+    else L.push(`Rain history for this period isn't loaded yet.`);
+    if (P.flowKnown >= 4) {
+      const af = q => Math.round(q * P.days * AF_PER_CFS_DAY).toLocaleString();
+      L.push(`<b>Into the lake:</b> about ${Math.round(P.qin).toLocaleString()} cfs on average (≈ ${af(P.qin)} acre-feet)${P.topIn && P.topIn[1] > 5 ? `, most through ${esc(P.topIn[0])}` : ""}. ` +
+        `<b>Out:</b> about ${Math.round(P.qout).toLocaleString()} cfs (≈ ${af(P.qout)} acre-feet)${P.topOut && P.topOut[1] > 5 ? `, most through ${esc(P.topOut[0])}` : ""}.`);
+    } else L.push(`Flow through the lake structures for this period isn't loaded yet.`);
+    const rows = P.places.filter(x => x.start).map(x => { const c = x.end[1] - x.start[1];
+      return `<tr><td>${esc(x.pl.name.split(" (")[0])}</td><td>${fmt2(x.start[1])} → <b>${fmt2(x.end[1])}</b></td><td>${c >= 0 ? "+" : "−"}${Math.abs(c).toFixed(2)}</td><td>${fmt2(x.lo[1])} / ${fmt2(x.hi[1])}</td></tr>`; }).join("");
+    return `<div class="period"><h3>${esc(fmtDT(P.a))} → ${esc(fmtDT(P.b))} <small style="color:var(--mute);font-weight:600">(${span})</small></h3>
+      <ul class="lead">${L.map(l => `<li>${l}</li>`).join("")}</ul>
+      ${rows ? `<table class="ptab"><thead><tr><th>EAA canal</th><th>Start → end (ft)</th><th>Change</th><th>Low / high</th></tr></thead><tbody>${rows}</tbody></table>` : `<p class="note">Canal history for this period isn't loaded yet.</p>`}
+      <p class="note">${P.hourly ? "From hourly readings." : "From daily averages."} The map is replaying this period; the sections below follow the time on the slider.
+      <button class="linkbtn" id="perReplay">Replay again</button> · <button class="linkbtn" id="perClear">Clear period</button></p></div>`;
+  }
   const BRIEF = {};
   async function renderBriefing() {
     const el = $("#pBrief");
@@ -1076,6 +1264,8 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
         lake = {t: cur[0], v: cur[1], d24: dayAgo != null ? cur[1] - dayAgo : null, ...h, higherThan, since, zone, zA: L.zA, zBC: L.zBC, zD: L.zD, allMax, allMin};
       }
     } catch (e) { lakeErr = e.message; }
+    let periodBlock = "";
+    if (S.range?.user) { try { periodBlock = periodHTML(await periodSummary(S.range.a, S.range.b)); } catch (e) { periodBlock = `<div class="period"><p>Couldn't sum up this period: ${esc(e.message)}</p></div>`; } }
     if (myTurn !== BRIEF.n) return;                       // a newer time was picked while loading
 
     // ── the plain-English lead ──
@@ -1124,7 +1314,7 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
       ${rain.ytd != null ? `<br>Year to date <b>${v1(rain.ytd)}</b>${rain.nYtd ? ` vs normal ${fmt1(rain.nYtd)} in (<b>${pct(rain.ytd / rain.nYtd * 100)}</b>)` : ""}${rain.ytdLy != null ? ` · same date the year before ${v1(rain.ytdLy)}` : ""}` : ""}${rain.nYear ? `<br>A normal full year is about ${fmt1(rain.nYear)} in.` : ""}
       ${rain.top ? `<br>Wettest gauge that week: <b>${esc(rain.top.s.site)}</b>, ${fmt2(rain.top.d7)} in.` : ""}</p>
       ${rain.d30 == null || rain.ytd == null ? `<p class="note">Rain history is still loading — 30-day and year-to-date totals appear as the updates fill it in.</p>` : rain.n30 ? "" : `<p class="note">"Normal" rainfall appears once the records notebook has finished the rain gauges.</p>`}</div>` : "";
-    el.innerHTML = `<h2>${S.live ? "What's happening with the water" : "What was happening on " + esc(new Date(T).toLocaleDateString([], {weekday: "short", month: "short", day: "numeric", year: "numeric"}))}</h2>
+    el.innerHTML = periodBlock + `<h2>${S.live ? "What's happening with the water" : "What was happening on " + esc(new Date(T).toLocaleDateString([], {weekday: "short", month: "short", day: "numeric", year: "numeric"}))}</h2>
       <p class="sub">${S.live ? `Updated ${esc(fmtDT(Math.max(...S.stations.map(s => s.cur_time || 0))))} · in plain terms` :
         `As of ${esc(fmtDT(T))} · <button class="linkbtn" id="briefNow">Back to now</button>`}</p>
       <ul class="lead">${lead.map(l => `<li>${l}</li>`).join("")}</ul>
@@ -1134,6 +1324,8 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
       Flow is in cubic feet per second: 1,000 cfs is about ${Math.round(1000 * CFS_MGD)} million gallons a day.
       Lake O data: U.S. Army Corps of Engineers (CWMS). Canal and rain data: SFWMD DBHYDRO. Provisional data.</p>`;
     $("#briefNow")?.addEventListener("click", () => $("#now").click());
+    $("#perReplay")?.addEventListener("click", () => { stopPlay(); startPlay(true); });
+    $("#perClear")?.addEventListener("click", () => $("#pClear").click());
     el.querySelectorAll("button.place").forEach(b => b.onclick = () => { const p = places[+b.dataset.i]; tab("pStations"); selectSite(p.g[0].site); });
     if (lake && L_chartable()) drawLakeChart();
   }
@@ -1172,19 +1364,29 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
   document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => tab(b.dataset.p));
   $("#v2d").onclick = () => switchView(false);
   $("#v3d").onclick = () => switchView(true);
-  $("#now").onclick = () => { stopPlay(); setWhen(Date.now()); };
+  $("#now").onclick = () => { stopPlay(); if (S.range?.user) { S.range = null; PERIOD.key = null; } setWhen(Date.now()); };
   $("#when").onchange = e => { stopPlay(); const t = new Date(e.target.value).getTime(); if (!isNaN(t)) setWhen(t); };
   [["#bDay", -DAY], ["#bHr", -HOUR], ["#fHr", HOUR], ["#fDay", DAY]].forEach(([id, d]) => $(id).onclick = () => { stopPlay(); setWhen(floorHour(S.when) + d); });
   function stopPlay() { clearTimeout(S.playing); S.playing = null; $("#play2").textContent = "▶"; $("#play").textContent = "▶ Play"; $("#play").setAttribute("aria-pressed", "false"); }
-  $("#play").onclick = () => {
-    if (S.playing) return stopPlay();
+  // The scrubber and Play work over S.range: the last 7 days unless a period is picked.
+  const stepFor = span => span <= 10 * DAY ? HOUR : span <= 31 * DAY ? 3 * HOUR : DAY;
+  function setRange(a, b, user) {
+    const now = Date.now(); b = Math.min(b, now); a = Math.min(a, b - HOUR);
+    S.range = {a: floorHour(a), b: b > now - HOUR ? now : floorHour(b), user: !!user}; S.range.step = stepFor(S.range.b - S.range.a);
+    syncSlider();
+  }
+  const rangeNow = () => { if (!S.range || (!S.range.user && Date.now() - S.range.b > HOUR)) setRange(Date.now() - 7 * DAY, Date.now(), false); return S.range; };
+  function startPlay(fromStart) {
+    const R = rangeNow();
     $("#play").textContent = "❚❚ Pause"; $("#play2").textContent = "❚❚"; $("#play").setAttribute("aria-pressed", "true");
-    if (S.live) S.when = Date.now() - 7 * DAY;              // play the last 7 days by default
-    const step = async () => { if (!S.playing) return; if (Date.now() - S.when < HOUR) return stopPlay();
-      await setWhen(floorHour(S.when) + HOUR, {keepPanel: true}); S.playing = setTimeout(step, 450); };
+    if (fromStart || S.live || S.when >= R.b - R.step || S.when < R.a) S.when = R.a - R.step;
+    const step = async () => { if (!S.playing) return; const nxt = floorHour(S.when) + R.step;
+      if (nxt > R.b) return stopPlay();
+      await setWhen(nxt >= Date.now() - HOUR ? Date.now() : nxt, {keepPanel: true}); S.playing = setTimeout(step, R.step >= DAY ? 900 : 450); };
     S.playing = setTimeout(step, 10);
-  };
-  const toggles = {lStage: "stage", lFlow: "flow", lRain: "rain", lLabels: "labels", lParticles: "particles"};
+  }
+  $("#play").onclick = () => { if (S.playing) return stopPlay(); startPlay(false); };
+  const toggles = {lStage: "stage", lFlow: "flow", lRain: "rain", lLabels: "labels", lParticles: "particles", lCanalFlow: "canalFlow"};
   for (const [id, k] of Object.entries(toggles)) $("#" + id).onchange = e => { S.show[k] = e.target.checked; drawPoints(); };
   $("#lCanals").onchange = e => canals.visible = e.target.checked;
   $("#speed").oninput = e => S.speed = +e.target.value;
@@ -1194,12 +1396,39 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
     if (e.key === "ArrowLeft") $("#bHr").click(); if (e.key === "ArrowRight") $("#fHr").click(); });
 
   function syncSlider() {
-    const now = floorHour(Date.now()), back = Math.round((now - floorHour(S.when)) / HOUR);
-    $("#slider").value = Math.max(0, 168 - back);
-    $("#ticks").innerHTML = Array.from({length: 8}, (_, i) => `<span style="left:${i / 7 * 100}%">${i === 7 ? "Now" : esc(new Date(now - (7 - i) * DAY).toLocaleDateString([], {month: "short", day: "numeric"}))}</span>`).join("");
+    const R = rangeNow(), n = Math.max(1, Math.round((R.b - R.a) / R.step)), sl = $("#slider");
+    sl.max = n; sl.value = Math.max(0, Math.min(n, Math.round(((S.when ?? R.b) - R.a) / R.step)));
+    sl.setAttribute("aria-label", `Time from ${fmtDT(R.a)} to ${fmtDT(R.b)}`);
+    const span = R.b - R.a, lab = t => span <= 4 * DAY ? new Date(t).toLocaleString([], {month: "short", day: "numeric", hour: "numeric"}) :
+      new Date(t).toLocaleDateString([], {month: "short", day: "numeric"});
+    $("#ticks").innerHTML = Array.from({length: 8}, (_, i) => { const t = R.a + span * i / 7;
+      return `<span style="left:${i / 7 * 100}%">${i === 7 && Date.now() - R.b < HOUR ? "Now" : esc(lab(t))}</span>`; }).join("");
   }
-  $("#slider").oninput = e => { stopPlay(); const v = +e.target.value; clearTimeout(S.slideT);
-    S.slideT = setTimeout(() => setWhen(v === 168 ? Date.now() : floorHour(Date.now()) - (168 - v) * HOUR), 150); };
+  $("#slider").oninput = e => { stopPlay(); const R = rangeNow(), v = +e.target.value; clearTimeout(S.slideT);
+    S.slideT = setTimeout(() => { const t = R.a + v * R.step; setWhen(v >= +e.target.max && Date.now() - R.b < HOUR ? Date.now() : t); }, 150); };
+  /* ── period picker ── */
+  const pop = $("#periodPop");
+  const openPop = open => { pop.hidden = !open; $("#periodBtn").setAttribute("aria-expanded", open);
+    if (open) { const R = rangeNow(); $("#pFrom").value = toLocalInput(R.a); $("#pTo").value = toLocalInput(R.b); notePeriod(); } };
+  function notePeriod() {
+    const a = new Date($("#pFrom").value).getTime(), b = new Date($("#pTo").value).getTime(), el = $("#pNote");
+    if (isNaN(a) || isNaN(b) || b <= a) { el.textContent = "Pick a start before the end."; return; }
+    const st = stepFor(b - a), old = Date.now() - a > CONFIG.hourlyKeepDays * DAY;
+    el.textContent = `Replays in ${st === HOUR ? "1-hour" : st === DAY ? "1-day" : "3-hour"} steps.` + (old ? ` Hourly detail only goes back ${CONFIG.hourlyKeepDays} days; older times use daily averages.` : "");
+  }
+  $("#periodBtn").onclick = e => { e.stopPropagation(); openPop(pop.hidden); };
+  pop.onclick = e => e.stopPropagation();
+  document.addEventListener("click", () => { if (!pop.hidden) openPop(false); });
+  addEventListener("keydown", e => { if (e.key === "Escape" && !pop.hidden) { openPop(false); $("#periodBtn").focus(); } });
+  $("#pChips").querySelectorAll("button").forEach(b => b.onclick = () => { const now = Date.now(); $("#pTo").value = toLocalInput(now); $("#pFrom").value = toLocalInput(now - +b.dataset.d * DAY); notePeriod(); });
+  $("#pFrom").oninput = $("#pTo").oninput = notePeriod;
+  $("#pGo").onclick = () => {
+    const a = new Date($("#pFrom").value).getTime(), b = new Date($("#pTo").value).getTime();
+    if (isNaN(a) || isNaN(b) || b <= a) return notePeriod();
+    stopPlay(); setRange(a, b, true); openPop(false); PERIOD.key = null;
+    tab("pBrief"); startPlay(true);
+  };
+  $("#pClear").onclick = () => { stopPlay(); S.range = null; PERIOD.key = null; openPop(false); setWhen(Date.now()); };
   $("#play2").onclick = () => $("#play").click();
 
   /* ───────────── Load ───────────── */
