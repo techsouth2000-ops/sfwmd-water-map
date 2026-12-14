@@ -423,7 +423,7 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
   if (CONFIG.apiKey) esriConfig.apiKey = CONFIG.apiKey;
   if (DEMO) $("#demo").style.display = "block";
 
-  const canals = new FeatureLayer({url: CONFIG.canalsUrl, definitionExpression: "HYDRO_ORDER = 'PRIMARY'", outFields: ["NAME"], title: "Canals",
+  const canals = new FeatureLayer({url: CONFIG.canalsUrl, definitionExpression: "HYDRO_ORDER = 'PRIMARY'", outFields: ["NAME"], title: "Canals", labelsVisible: false,
     renderer: {type: "simple", symbol: {type: "simple-line", color: [25, 160, 230, 0.75], width: 1.6}}, popupEnabled: false});
   const points = new GraphicsLayer({title: "Stations", elevationInfo: {mode: "relative-to-ground"}});
   const labels = new GraphicsLayer({title: "Labels", elevationInfo: {mode: "relative-to-ground"}});
@@ -520,6 +520,8 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
     for (const [site, list] of S.bySite) {
       list.forEach(s => {
         if (!S.show[s.kind] || (S.rainFocus && s.kind !== "rain")) return;
+        if (S.view3d && !S.rainFocus && (s.kind === "rain" || (s.kind === "stage" && /[-#]T$/.test(s.series)) ||
+            (s.kind === "flow" && Math.abs(valueOf(s) ?? 0) < FLOWING))) return;   // 3D: keep only what reads at an angle
         const v = valueOf(s), geom = new Point({longitude: s.x, latitude: s.y});
         let sym;
         if (s.kind === "stage") {
@@ -583,7 +585,7 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
   window.__sfwmd = {S, CANAL, reloadCanals: () => loadCanals()};                               // handy for checking from the browser console
   const kmDist = (a, b) => { const kx = 111.32 * Math.cos((a[1] + b[1]) / 2 * Math.PI / 180); return Math.hypot((a[0] - b[0]) * kx, (a[1] - b[1]) * 110.57); };
   const cellKey = (x, y) => `${Math.floor(x / 0.01)},${Math.floor(y / 0.01)}`;
-  const MAX_KM = 25;
+  const MAX_KM = 15, CANAL_MIN_CFS = 25;
   async function loadCanals() {
     buildFlowItems();
     try {
@@ -631,7 +633,7 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
     // sources: each flowing structure's nearest canal point
     const src = [];
     for (const it of FLOW.items) {
-      const v = valueOf(it.s) ?? 0, q = Math.abs(v); if (q < FLOWING) continue;
+      const v = valueOf(it.s) ?? 0, q = Math.abs(v); if (q < CANAL_MIN_CFS) continue;
       let best = null; for (const id of nodesNear([it.s.x, it.s.y], 1.2)) { const d = kmDist([it.s.x, it.s.y], [X[id], Y[id]]); if (!best || d < best[1]) best = [id, d]; }
       if (best) src.push({it, v, q, node: best[0], ...headTail(it.s.site)});
     }
@@ -671,39 +673,46 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
       }
       if (down != null) dirOf.set(k, down ? 1 : -1);
     }
-    const used = new Set();
-    for (const [k, nodes] of groups) { const dir = dirOf.get(k); if (!dir) continue; const o = src[Math.floor(k / 1e7)];
-      for (const v of nodes) { const u = parent[v]; CANAL.edges.push({u, v, d0: dist[u], dir, q: o.q}); used.add(u); used.add(v); } }
-    CANAL.used = [...used];
+    // join tree edges into long polylines (one stroke each) so drawing stays fast
+    const kids = new Map(), keep = new Uint8Array(n), dirN = new Int8Array(n), qN = new Float64Array(n);
+    for (const [k, nodes] of groups) { const dir = dirOf.get(k); if (!dir) continue; const q = src[Math.floor(k / 1e7)].q;
+      for (const v of nodes) { keep[v] = 1; dirN[v] = dir; qN[v] = q; (kids.get(parent[v]) || kids.set(parent[v], []).get(parent[v])).push(v); } }
+    const chains = [], used = new Set();
+    for (let v = 0; v < n; v++) {
+      if (!keep[v]) continue;
+      const u = parent[v], startsHere = !keep[u] || (kids.get(u) || []).length !== 1 || dirN[u] !== dirN[v];
+      if (!startsHere) continue;
+      const ids = [u, v]; let c = v;
+      while ((kids.get(c) || []).length === 1 && dirN[kids.get(c)[0]] === dirN[v]) { c = kids.get(c)[0]; ids.push(c); }
+      chains.push({ids, d0: dist[u], dir: dirN[v], q: qN[v]}); ids.forEach(i => used.add(i));
+    }
+    CANAL.edges = chains; CANAL.used = [...used];
   }
   function drawCanalRuns(ctx, t, w, h) {
     const {X, Y} = CANAL;
-    if (CANAL.dirty || !view.stationary) {
+    if (!view.stationary) { CANAL.dirty = true; return; }           // re-place once the map stops moving
+    if (CANAL.dirty) {
       const sp = new Map();
       for (const id of CANAL.used) { const a = view.toScreen(new Point({longitude: X[id], latitude: Y[id], z: 0})); if (a) sp.set(id, [a.x, a.y]); }
       const c = view.toScreen(new Point({longitude: LAKE_C.x, latitude: LAKE_C.y - 0.5})), c2 = view.toScreen(new Point({longitude: LAKE_C.x + 0.0101, latitude: LAKE_C.y - 0.5}));
       CANAL.pxkm = c && c2 ? Math.hypot(c2.x - c.x, c2.y - c.y) : 10; CANAL.sp = sp; CANAL.dirty = false;
+      for (const ch of CANAL.edges) { const pts = ch.ids.map(i => sp.get(i)); ch.pts = pts.every(Boolean) ? pts : null;
+        ch.vis = ch.pts && ch.pts.some(p => p[0] > -40 && p[1] > -40 && p[0] < w + 40 && p[1] < h + 40); }
     }
-    const sp = CANAL.sp; if (!sp) return;
-    const on = p => p && p[0] > -40 && p[1] > -40 && p[0] < w + 40 && p[1] < h + 40;
-    // faint channel glow, then dashes whose pattern is continuous along the canal and moves with the water
-    for (const e of CANAL.edges) {
-      const a = sp.get(e.u), b = sp.get(e.v); if (!a || !b || (!on(a) && !on(b))) continue;
-      const mag = Math.log10(e.q + 1), rgb = flowColor(e.q).join(",");
-      ctx.setLineDash([]); ctx.strokeStyle = `rgba(${rgb},0.18)`; ctx.lineWidth = 3 + mag;
-      ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
-    }
-    const speed = 28;                                              // px per second
-    for (const e of CANAL.edges) {
-      const a = sp.get(e.u), b = sp.get(e.v); if (!a || !b || (!on(a) && !on(b))) continue;
-      const mag = Math.log10(e.q + 1), rgb = flowColor(e.q).join(",");
-      ctx.setLineDash([6 + mag * 2, 12]); ctx.lineDashOffset = e.d0 * CANAL.pxkm * 1 - e.dir * t * (speed + mag * 10);
-      ctx.strokeStyle = `rgba(${rgb},0.95)`; ctx.lineWidth = 1.6 + mag * 0.5;
-      // draw from parent to child; downstream (+1) water moves away from the structure, upstream (−1) toward it
-      ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+    const speed = 26;                                              // px per second
+    for (const pass of [0, 1]) for (const ch of CANAL.edges) {
+      if (!ch.vis) continue;
+      const mag = Math.log10(ch.q + 1), rgb = flowColor(ch.q).join(","), P = ch.pts;
+      ctx.beginPath(); ctx.moveTo(P[0][0], P[0][1]); for (let i = 1; i < P.length; i++) ctx.lineTo(P[i][0], P[i][1]);
+      if (pass === 0) { ctx.setLineDash([]); ctx.strokeStyle = `rgba(${rgb},0.16)`; ctx.lineWidth = 3 + mag; }
+      else {                                                      // dashes move away from the structure downstream, toward it upstream
+        ctx.setLineDash([6 + mag * 2, 12]); ctx.lineDashOffset = ch.d0 * CANAL.pxkm - ch.dir * t * (speed + mag * 8);
+        ctx.strokeStyle = `rgba(${rgb},0.9)`; ctx.lineWidth = 1.5 + mag * 0.45; }
+      ctx.stroke();
     }
     ctx.setLineDash([]); ctx.lineDashOffset = 0;
   }
+
 
   function buildFlowItems() {                              // one item per site: its largest flow series
     const bySite = new Map();
@@ -773,6 +782,8 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
           }
         } else {
           // pulse: rings expanding from the structure, bigger and faster with more flow
+          if (S.view3d || (view.zoom || 9) < 10 ? q < 300 : q < 25) continue;   // keep the overview readable
+          if (S.view3d) continue;                                  // in 3D the bar height already shows flow
           const R = 8 + mag * 6;
           for (let k = 0; k < 2; k++) {
             const ph = (t * (0.45 + mag * 0.1) + k / 2 + it.seed) % 1;
