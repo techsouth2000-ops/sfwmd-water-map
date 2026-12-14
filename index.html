@@ -97,7 +97,8 @@ aside{border-inline-start:1px solid var(--line);background:var(--panel);display:
 
   <aside>
     <div class="tabs" role="tablist">
-      <button role="tab" aria-selected="true" data-p="pStations">Stations</button>
+      <button role="tab" aria-selected="true" data-p="pBrief">Briefing</button>
+      <button role="tab" aria-selected="false" data-p="pStations">Stations</button>
       <button role="tab" aria-selected="false" data-p="pRain">Rainfall</button>
       <button role="tab" aria-selected="false" data-p="pLayers">Map</button>
     </div>
@@ -138,7 +139,23 @@ h3{font-size:15px;margin:18px 0 8px;font-weight:700}
 .chips button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .search{width:100%;height:42px;border:1px solid var(--line);border-radius:10px;padding:0 12px;background:var(--panel);font-size:16px;margin-bottom:10px}
 </style>
-    <section class="pane on" id="pStations"></section>
+<style>
+.lead{font-size:15px;line-height:1.5;margin:0 0 14px;padding:0;list-style:none;display:grid;gap:8px}
+.lead li{padding-left:14px;position:relative}.lead li::before{content:"";position:absolute;left:0;top:.55em;width:6px;height:6px;border-radius:50%;background:var(--water)}
+.place{border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-bottom:10px;width:100%;text-align:start;background:none;display:block}
+button.place:hover{background:var(--soft)}
+.place h4{margin:0;font-size:15px;display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.place h4 span{font-variant-numeric:tabular-nums;font-size:20px;font-weight:800}
+.place p{margin:4px 0 0;font-size:13px;color:var(--mute);line-height:1.45}
+.place p b{color:var(--ink);font-weight:700}
+.pill{display:inline-block;font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;color:#101418}
+.gauge{position:relative;height:8px;border-radius:4px;background:linear-gradient(90deg,#be2d2d,#f29628 18%,#2eaf5f 30% 70%,#46cde1 82%,#2d55e1);margin:10px 0 2px}
+.gauge span{position:absolute;top:-5px;width:4px;height:18px;border-radius:2px;background:var(--ink);transform:translateX(-2px);box-shadow:0 0 0 2px var(--bg)}
+.gends{display:flex;justify-content:space-between;font-size:11px;color:var(--mute)}
+.note{font-size:12px;color:var(--mute);line-height:1.45;margin:14px 0 4px}
+</style>
+    <section class="pane on" id="pBrief"><p class="sub">Putting the briefing together…</p></section>
+    <section class="pane" id="pStations"></section>
 
 <style>
 .kpis{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
@@ -905,11 +922,201 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
       options: (o => { o.scales.x = {ticks: {color: o.scales.y.ticks.color}, grid: {display: false}}; o.plugins.tooltip.callbacks.title = i => i[0].label; return o; })(baseOpts(0, "in"))});
   }
 
+  /* ───────────── Briefing: plain-English summary for people who don't live in this data ─────────────
+     Lake O uses the Corps' official 8-station average (NGVD29) from the public CWMS Data API.
+     Canals and rain use our SFWMD gauges (NAVD88) and the long-term records table. */
+  const CWMS = "https://cwms-data.usace.army.mil/cwms-data";
+  const PLACES = [
+    {name: "Hillsboro Canal (L-14)", series: ["S2-H", "ESPS2+T", "S6-H"], note: "from S-2 at South Bay to S-6"},
+    {name: "North New River Canal", series: ["S7Z", "S7-H"], note: "south toward S-7"},
+    {name: "Miami Canal", series: ["S3-H", "S8-H"], note: "from S-3 at Lake Harbor to S-8"},
+    {name: "West Palm Beach Canal", series: ["EBPS3+T", "WPBC+", "S5A-H"], note: "east toward S-5A"},
+    {name: "Bolles Canal", series: ["BLSE-", "BLSW-"], note: "across the middle of the EAA"},
+    {name: "L-8 Canal", series: ["CV10A-H"], note: "Canal Point area"}];
+  const EAA_BOX = [-80.95, 26.3, -80.35, 26.85];
+  const LAKE_IN = ["S65E", "S84", "S71", "S72", "S127", "S129", "S131", "S133", "S135", "S2", "S3", "S191"];
+  const LAKE_OUT = ["S77", "S308", "S351", "S352", "S354", "C10A"];
+  const CFS_MGD = 0.646317;                                     // 1 cfs ≈ 0.646 million gallons per day
+  const LOK = {};                                               // Corps data cache
+
+  async function cwms(name, begin, end) {
+    const u = `${CWMS}/timeseries?office=SAJ&name=${encodeURIComponent(name)}&begin=${new Date(begin).toISOString()}&end=${new Date(end).toISOString()}&page-size=60000`;
+    const r = await fetch(u, {headers: {Accept: "application/json;version=2"}});
+    if (!r.ok) throw new Error(`Corps data ${r.status}`);
+    return ((await r.json()).values || []).filter(v => v[1] != null).map(v => [v[0], v[1]]);
+  }
+  async function loadLake() {
+    if (LOK.loaded && Date.now() - LOK.loaded < 30 * 6e4) return LOK;
+    const now = Date.now();
+    const [hourly, zA, zBC, zD] = await Promise.all([
+      cwms("Okeechobee-8Station.Elev.Ave.~1Hour.1Hour.DCP-Computed", now - 3 * DAY, now),
+      cwms("Okeechobee.Elev-Zone.Inst.~1Day.0.ZoneA_NGVD", now - 10 * DAY, now + DAY),
+      cwms("Okeechobee.Elev-Zone.Inst.~1Day.0.ZoneBC_NGVD", now - 10 * DAY, now + DAY),
+      cwms("Okeechobee.Elev-Zone.Inst.~1Day.0.ZoneD_NGVD", now - 10 * DAY, now + DAY)]);
+    Object.assign(LOK, {hourly, zA: zA.at(-1)?.[1], zBC: zBC.at(-1)?.[1], zD: zD.at(-1)?.[1], loaded: now});
+    if (!LOK.por) LOK.por = await cwms("Okeechobee.Elev.Ave.~1Day.1Day.Best-SAJ-POR", Date.UTC(1931, 0, 1), now);
+    return LOK;
+  }
+  // same calendar day in every year of the record (±3 days), for "normal" and "highest since"
+  function lakeHistory(por, t) {
+    const d = new Date(t), md = d.getUTCMonth() * 31 + d.getUTCDate();
+    const byYear = new Map();
+    for (const [ts, v] of por) {
+      const x = new Date(ts), y = x.getUTCFullYear(), k = x.getUTCMonth() * 31 + x.getUTCDate();
+      if (Math.abs(k - md) <= 3) { const a = byYear.get(y) || []; a.push(v); byYear.set(y, a); }
+    }
+    const years = [...byYear].map(([y, a]) => [y, a.reduce((p, c) => p + c, 0) / a.length]).filter(([y]) => y < d.getUTCFullYear());
+    const base = years.filter(([y]) => y >= 1965 && y <= 2007).map(([, v]) => v);
+    const avg = base.length ? base.reduce((p, c) => p + c, 0) / base.length : null;
+    const last20 = years.slice(-20);
+    return {years, avg, last20, lastYear: years.find(([y]) => y === d.getUTCFullYear() - 1)?.[1]};
+  }
+  const sum = a => a.reduce((p, c) => p + c, 0), mean = a => a.length ? sum(a) / a.length : null;
+  const fmt1 = v => v == null ? "—" : (+v).toFixed(1), fmt2 = v => v == null ? "—" : (+v).toFixed(2);
+  const ft = (v, d = 1) => v == null ? "—" : `${Math.abs(v).toFixed(d)} ft ${v >= 0 ? "higher" : "lower"}`;
+  const pct = v => `${Math.round(v)}%`;
+  const condPill = c => c ? `<span class="pill" style="background:rgb(${c.c.join(",")})">${c.name}</span>` : "";
+
+  function placeSummary(pl) {
+    const g = pl.series.map(n => S.bySeries.get(n)).filter(s => s && s.cur_val != null && s.cur_val !== 0);
+    if (!g.length) return null;
+    const now = mean(g.map(s => s.cur_val));
+    const d24 = mean(g.filter(s => s.val_24h != null).map(s => s.cur_val - s.val_24h));
+    const d1m = mean(g.filter(s => s.val_1m != null).map(s => s.cur_val - s.val_1m));
+    const withN = g.filter(s => normalFor(s)), vsNormal = withN.length ? mean(withN.map(s => s.cur_val - normalFor(s)[2])) : null;
+    const ps = g.map(s => pctOf(s, s.cur_val)).filter(v => v != null).sort((a, b) => a - b);
+    const p = ps.length ? ps[Math.floor(ps.length / 2)] : null;
+    return {pl, g, now, d24, d1m, vsNormal, p, cond: p == null ? null : COND.find(c => p < c.max), basis: withN.length ? "normal" : "30-day range",
+            newest: Math.max(...g.map(s => s.cur_time || 0))};
+  }
+  function rainSummary() {
+    const [x0, y0, x1, y1] = EAA_BOX, t = Date.now(), d = new Date(t), mo = d.getMonth(), day = d.getDate();
+    const g = S.stations.filter(s => s.kind === "rain" && s.x > x0 && s.x < x1 && s.y > y0 && s.y < y1 && s.rain_30d != null);
+    if (!g.length) return null;
+    const avg = k => mean(g.map(s => s[k]).filter(v => v != null));
+    const out = {n: g.length, d1: avg("rain_24h"), d7: avg("rain_7d"), d30: avg("rain_30d"), ytd: avg("rain_ytd"), ytdLy: avg("rain_ytd_ly")};
+    const wn = g.filter(s => s.rec?.normals?.every(Boolean));
+    if (wn.length) {
+      const dim = m => new Date(d.getFullYear(), m + 1, 0).getDate();
+      const n30 = s => { let tot = 0; for (let i = 0; i < 30; i++) { const x = new Date(t - i * DAY); tot += s.rec.normals[x.getMonth()][5] / dim(x.getMonth()); } return tot; };
+      const nYtd = s => sum(s.rec.normals.slice(0, mo).map(n => n[5])) + s.rec.normals[mo][5] * day / dim(mo);
+      out.n30 = mean(wn.map(n30)); out.nYtd = mean(wn.map(nYtd)); out.nYear = mean(wn.map(s => s.rec.por_mean).filter(v => v != null));
+      out.normN = wn.length;
+    }
+    // wettest gauge in the last 7 days
+    const top = g.filter(s => s.rain_7d != null).sort((a, b) => b.rain_7d - a.rain_7d)[0];
+    out.top = top;
+    return out;
+  }
+  function lakeFlows() {
+    const site = n => (S.bySite.get(n) || []).filter(s => s.kind === "flow" && s.cur_val != null);
+    const big = n => { const f = site(n).sort((a, b) => Math.abs(b.cur_val) - Math.abs(a.cur_val))[0]; return f ? f.cur_val : 0; };
+    const inn = LAKE_IN.map(n => [n, big(n)]).filter(([, q]) => q > 5), out = LAKE_OUT.map(n => [n, big(n)]).filter(([, q]) => q > 5);
+    return {inn, out, tin: sum(inn.map(x => x[1])), tout: sum(out.map(x => x[1]))};
+  }
+
+  async function renderBriefing() {
+    const el = $("#pBrief");
+    if (!S.stations?.length) { el.innerHTML = `<p class="sub">Waiting for station data…</p>`; return; }
+    const places = PLACES.map(placeSummary).filter(Boolean), rain = rainSummary(), flows = lakeFlows();
+    let lake = null, lakeErr = null;
+    try {
+      const L = await loadLake(), cur = L.hourly.at(-1);
+      if (cur) {
+        const h = lakeHistory(L.por || [], cur[0]);
+        const higherThan = h.last20.filter(([, v]) => cur[1] > v).length;
+        const since = [...h.years].reverse().find(([, v]) => v >= cur[1]);
+        const dayAgo = L.hourly.find(([t]) => t >= cur[0] - DAY)?.[1];
+        const zone = cur[1] >= L.zA ? "Zone A" : cur[1] >= L.zBC ? "Zone B/C" : cur[1] >= L.zD ? "Zone D" : "below Zone D";
+        const allMax = L.por.reduce((m, v) => v[1] > m[1] ? v : m, [0, -1e9]), allMin = L.por.reduce((m, v) => v[1] < m[1] ? v : m, [0, 1e9]);
+        lake = {t: cur[0], v: cur[1], d24: dayAgo != null ? cur[1] - dayAgo : null, ...h, higherThan, since, zone, zA: L.zA, zBC: L.zBC, zD: L.zD, allMax, allMin};
+      }
+    } catch (e) { lakeErr = e.message; }
+
+    // ── the plain-English lead ──
+    const lead = [];
+    if (lake) {
+      lead.push(`<b>Lake Okeechobee is at ${fmt2(lake.v)} ft</b> (Corps official). That's <b>${ft(lake.v - lake.avg)}</b> than the long-term average for this date` +
+        (lake.lastYear != null ? `, and ${ft(lake.v - lake.lastYear)} than a year ago` : "") + `. It's higher than in ${lake.higherThan} of the last ${lake.last20.length} years on this date.`);
+      lead.push(`The lake is in <b>${lake.zone}</b> of the Corps' operating schedule (LOSOM)` + (lake.zBC && lake.v < lake.zBC ? `, ${fmt1(lake.zBC - lake.v)} ft below the Zone B/C line (${fmt2(lake.zBC)} ft) where larger releases to the estuaries begin.` : "."));
+    }
+    if (flows.tin || flows.tout) {
+      const name = n => n === "S65E" ? "S-65E (Kissimmee River)" : n === "S77" ? "S-77 (to the Caloosahatchee)" : n === "S308" ? "S-308 (to the St. Lucie)" : n.replace(/^S(\d)/, "S-$1");
+      const topIn = flows.inn.sort((a, b) => b[1] - a[1])[0], topOut = flows.out.sort((a, b) => b[1] - a[1])[0];
+      const inTxt = flows.tin ? `About <b>${Math.round(flows.tin).toLocaleString()} cfs</b> is flowing into the lake` + (topIn ? `, mostly through ${name(topIn[0])}` : "") : `Very little water is flowing into the lake through the main structures`;
+      const outTxt = flows.tout ? `about <b>${Math.round(flows.tout).toLocaleString()} cfs</b> is going out` + (topOut ? `, mostly through ${name(topOut[0])}` : "") : `almost nothing is being released`;
+      lead.push(`${inTxt}, and ${outTxt}.` + (flows.tin && flows.tout ? ` That's ${flows.tin > flows.tout ? "more coming in than going out, so the lake tends to rise" : "more going out than coming in, so the lake tends to fall"}, before rain and evaporation.` : ""));
+    }
+    if (rain) {
+      lead.push(`<b>Rain in the EAA:</b> ${fmt2(rain.d30)} in over the last 30 days` + (rain.n30 ? ` — <b>${pct(rain.d30 / rain.n30 * 100)} of normal</b> (normal is about ${fmt1(rain.n30)} in)` : "") +
+        `; ${fmt2(rain.d7)} in in the last week.`);
+    }
+    const low = places.filter(p => p.p != null && p.p < 25), high = places.filter(p => p.p != null && p.p > 75);
+    if (places.length) lead.push(`<b>EAA canals:</b> ` + (low.length ? `${low.map(p => p.pl.name.split(" (")[0]).join(", ")} ${low.length > 1 ? "are" : "is"} running low for this time of year` : "") +
+      (low.length && high.length ? "; " : "") + (high.length ? `${high.map(p => p.pl.name.split(" (")[0]).join(", ")} ${high.length > 1 ? "are" : "is"} running high` : "") +
+      (!low.length && !high.length ? "levels are within the normal range for this time of year" : "") + ".");
+
+    // ── cards ──
+    const gaugeBar = p => p == null ? "" : `<div class="gauge"><span style="left:${Math.max(0, Math.min(100, p))}%"></span></div><div class="gends"><span>Very low</span><span>Normal</span><span>Very high</span></div>`;
+    const lakeCard = lake ? `<div class="place" id="lakeCard"><h4>Lake Okeechobee <span>${fmt2(lake.v)} ft</span></h4>
+      <p>Corps official 8-station average · ft NGVD29 · ${esc(fmtDT(lake.t))}${lake.d24 != null ? ` · ${lake.d24 >= 0 ? "up" : "down"} ${Math.abs(lake.d24).toFixed(2)} ft in 24 h` : ""}</p>
+      <p>Long-term average for this date (1965–2007): <b>${fmt2(lake.avg)} ft</b> · A year ago: <b>${fmt2(lake.lastYear)} ft</b><br>
+      ${lake.since ? `Highest on this date since <b>${lake.since[0]}</b> (${fmt2(lake.since[1])} ft).` : `Highest on this date in the whole record.`}
+      Record high <b>${fmt2(lake.allMax[1])} ft</b> (${new Date(lake.allMax[0]).getUTCFullYear()}) · record low <b>${fmt2(lake.allMin[1])} ft</b> (${new Date(lake.allMin[0]).getUTCFullYear()}).</p>
+      <p>Operating zones today: Zone A ${fmt2(lake.zA)} · Zone B/C ${fmt2(lake.zBC)} · Zone D ${fmt2(lake.zD)} ft</p>
+      <div class="chart"><canvas id="cLake" aria-label="Lake Okeechobee level, this year vs last year and normal"></canvas></div></div>` :
+      `<div class="place"><h4>Lake Okeechobee</h4><p>Couldn't reach the Corps' data right now${lakeErr ? ` (${esc(lakeErr)})` : ""}. Try again in a few minutes.</p></div>`;
+    const placeCards = places.map((p, i) => `<button class="place" data-i="${i}"><h4>${esc(p.pl.name)} <span>${fmt2(p.now)} ft</span></h4>
+      <p>${condPill(p.cond)} ${p.vsNormal != null ? `<b>${ft(p.vsNormal, 2)}</b> than normal for ${MONTHS[new Date().getMonth()]}` : `compared with the last 30 days`}<br>
+      ${p.d24 != null ? `${p.d24 >= 0 ? "Up" : "Down"} ${Math.abs(p.d24).toFixed(2)} ft since yesterday` : ""}${p.d1m != null ? ` · ${ft(p.d1m, 2)} than a month ago` : ""}<br>
+      Average of ${p.g.length} gauge${p.g.length > 1 ? "s" : ""} ${esc(p.pl.note)} · ft NAVD88 · tap for details</p>${gaugeBar(p.p)}</button>`).join("");
+    const rainCard = rain ? `<div class="place"><h4>Rain in the EAA <span>${fmt2(rain.d30)} in</span></h4>
+      <p>Last 30 days, average of ${rain.n} gauges${rain.n30 ? ` · normal about ${fmt1(rain.n30)} in (<b>${pct(rain.d30 / rain.n30 * 100)}</b>)` : ""}</p>
+      <p>Last 24 h <b>${fmt2(rain.d1)} in</b> · last 7 days <b>${fmt2(rain.d7)} in</b><br>
+      This year so far <b>${fmt1(rain.ytd)} in</b>${rain.nYtd ? ` vs normal ${fmt1(rain.nYtd)} in (<b>${pct(rain.ytd / rain.nYtd * 100)}</b>)` : ""}${rain.ytdLy != null ? ` · same date last year ${fmt1(rain.ytdLy)} in` : ""}${rain.nYear ? `<br>A normal full year is about ${fmt1(rain.nYear)} in.` : ""}
+      ${rain.top ? `<br>Wettest gauge this week: <b>${esc(rain.top.site)}</b>, ${fmt2(rain.top.rain_7d)} in.` : ""}</p>
+      ${rain.n30 ? "" : `<p class="note">"Normal" rainfall appears once the records notebook has finished the rain gauges.</p>`}</div>` : "";
+    el.innerHTML = `<h2>What's happening with the water</h2>
+      <p class="sub">Updated ${esc(fmtDT(Math.max(...S.stations.map(s => s.cur_time || 0))))} · in plain terms</p>
+      <ul class="lead">${lead.map(l => `<li>${l}</li>`).join("")}</ul>
+      ${lakeCard}${rainCard}<h3>EAA canals</h3>${placeCards}
+      <p class="note"><b>How to read this.</b> "Normal" is the typical level for this time of year at each gauge, from its own long-term record.
+      Canal levels are in feet above NAVD88 and Lake O in feet above NGVD29 (the Corps' standard); for the lake, NAVD88 ≈ NGVD29 − 1.25 ft.
+      Flow is in cubic feet per second: 1,000 cfs is about ${Math.round(1000 * CFS_MGD)} million gallons a day.
+      Lake O data: U.S. Army Corps of Engineers (CWMS). Canal and rain data: SFWMD DBHYDRO. Provisional data.</p>`;
+    el.querySelectorAll("button.place").forEach(b => b.onclick = () => { const p = places[+b.dataset.i]; tab("pStations"); selectSite(p.g[0].site); });
+    if (lake && L_chartable()) drawLakeChart();
+  }
+  const L_chartable = () => LOK.por && LOK.por.length > 400 && $("#cLake");
+  function drawLakeChart() {
+    const por = LOK.por, now = Date.now(), y0 = now - 365 * DAY;
+    const thisYr = por.filter(([t]) => t >= y0).map(([x, y]) => ({x, y}));
+    const lastYr = por.filter(([t]) => t >= y0 - 365 * DAY && t < now - 365 * DAY).map(([x, y]) => ({x: x + 365 * DAY, y}));
+    // normal band: 25th–75th percentile of 1965–2007 for each calendar day (±3 days)
+    const byDoy = new Map();
+    for (const [t, v] of por) { const d = new Date(t), y = d.getUTCFullYear(); if (y < 1965 || y > 2007) continue;
+      const k = Math.floor((Date.UTC(2001, d.getUTCMonth(), d.getUTCDate()) - Date.UTC(2001, 0, 1)) / DAY); (byDoy.get(k) || byDoy.set(k, []).get(k)).push(v); }
+    const q = (a, p) => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(p * (s.length - 1))]; };
+    const lo = [], hi = [];
+    for (let t = y0; t <= now; t += 3 * DAY) { const d = new Date(t), k = Math.floor((Date.UTC(2001, d.getUTCMonth(), d.getUTCDate()) - Date.UTC(2001, 0, 1)) / DAY);
+      const a = []; for (let j = -3; j <= 3; j++) a.push(...(byDoy.get((k + j + 365) % 365) || [])); if (a.length) { lo.push({x: t, y: q(a, .25)}); hi.push({x: t, y: q(a, .75)}); } }
+    charts.cLake?.destroy();
+    charts.cLake = new Chart($("#cLake"), {type: "line", data: {datasets: [
+      {label: "Normal range (1965–2007, middle half)", data: hi, borderColor: "transparent", pointRadius: 0, fill: "+1", backgroundColor: "rgba(46,175,95,.18)"},
+      {label: "_lo", data: lo, borderColor: "transparent", pointRadius: 0},
+      {label: "Last 12 months", data: thisYr, borderColor: "#0a74da", borderWidth: 2.5, pointRadius: 0},
+      {label: "Year before", data: lastYr, borderColor: "#e0782f", borderWidth: 1.5, borderDash: [5, 4], pointRadius: 0},
+      {label: "Zone B/C line", data: [{x: y0, y: LOK.zBC}, {x: now, y: LOK.zBC}], borderColor: "rgba(190,45,45,.7)", borderWidth: 1, borderDash: [2, 3], pointRadius: 0}]},
+      options: (o => { o.plugins.tooltip.callbacks.title = i => new Date(i[0].parsed.x).toLocaleDateString([], {month: "short", day: "numeric", year: "numeric"});
+        o.scales.x.ticks.callback = v => new Date(v).toLocaleDateString([], {month: "short"}); return o; })({...baseOpts(365 * DAY, "ft"), parsing: false})});
+  }
+
   /* ───────────── UI wiring ───────────── */
   function tab(id) {
     document.querySelectorAll(".tabs button").forEach(b => b.setAttribute("aria-selected", b.dataset.p === id));
     document.querySelectorAll(".pane").forEach(p => p.classList.toggle("on", p.id === id));
     const rf = id === "pRain"; if (rf !== S.rainFocus) { S.rainFocus = rf; drawPoints(); }
+    if (id === "pBrief") renderBriefing();
     if (id === "pRain") renderRain().catch(e => $("#pRain").innerHTML = `<p class="sub">Couldn't load rainfall: ${esc(e.message)}</p>`);
   }
   document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => tab(b.dataset.p));
@@ -963,7 +1170,8 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
       await view.when();
       await setWhen(Date.now());
       loadCanals();
-      setInterval(async () => { if (!S.live || S.playing) return; await loadStations(); S.rainDaily = null; setWhen(Date.now(), {keepPanel: true}); }, CONFIG.refreshMin * 6e4);
+      if ($("#pBrief").classList.contains("on")) renderBriefing();
+      setInterval(async () => { if (!S.live || S.playing) return; await loadStations(); S.rainDaily = null; setWhen(Date.now(), {keepPanel: true}); if ($("#pBrief").classList.contains("on")) renderBriefing(); }, CONFIG.refreshMin * 6e4);
     } catch (e) {
       console.error(e);
       $("#status").innerHTML = `<b>Couldn't load data</b> · ${esc(e.message)}`;
