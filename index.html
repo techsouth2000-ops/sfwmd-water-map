@@ -814,9 +814,11 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
       ${recent ? `<table class="yrs"><thead><tr><th>Year</th><th>High</th><th>Low</th><th>Average</th></tr></thead><tbody>${recent}</tbody></table>` : ""}</div>`;
   }
 
+  function cssColor(v, fb) { const e = document.createElement("span"); e.style.color = `var(${v})`; e.style.display = "none"; document.body.appendChild(e);
+    const c = getComputedStyle(e).color; e.remove(); return c && c !== "rgba(0, 0, 0, 0)" ? c : fb; }
   function axisFmt(span) { return v => new Date(v).toLocaleDateString([], span > 3 * DAY ? {month: "short", day: "numeric"} : {hour: "numeric"}); }
   function baseOpts(span, unit) {
-    const css = getComputedStyle(document.body), ink = css.getPropertyValue("--mute").trim() || "#5b6670", grid = css.getPropertyValue("--line").trim() || "#e3e7eb";
+    const ink = cssColor("--ink", "#e8edf2"), grid = cssColor("--line", "#25313b");
     return {responsive: true, maintainAspectRatio: false, animation: false, interaction: {mode: "index", intersect: false},
       plugins: {legend: {labels: {color: ink, boxWidth: 12, font: {family: "Manrope"}, filter: i => !String(i.text).startsWith("_")}}, tooltip: {callbacks: {title: i => fmtDT(i[0].parsed.x)}}},
       scales: {x: {type: "linear", ticks: {color: ink, maxTicksLimit: 6, callback: axisFmt(span)}, grid: {color: grid}},
@@ -1102,11 +1104,11 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
       const a = []; for (let j = -3; j <= 3; j++) a.push(...(byDoy.get((k + j + 365) % 365) || [])); if (a.length) { lo.push({x: t, y: q(a, .25)}); hi.push({x: t, y: q(a, .75)}); } }
     charts.cLake?.destroy();
     charts.cLake = new Chart($("#cLake"), {type: "line", data: {datasets: [
-      {label: "Normal range (1965–2007, middle half)", data: hi, borderColor: "transparent", pointRadius: 0, fill: "+1", backgroundColor: "rgba(46,175,95,.18)"},
+      {label: "Normal range (1965–2007, middle half)", data: hi, borderColor: "transparent", pointRadius: 0, fill: "+1", backgroundColor: "rgba(46,175,95,.28)"},
       {label: "_lo", data: lo, borderColor: "transparent", pointRadius: 0},
-      {label: "Last 12 months", data: thisYr, borderColor: "#0a74da", borderWidth: 2.5, pointRadius: 0},
-      {label: "Year before", data: lastYr, borderColor: "#e0782f", borderWidth: 1.5, borderDash: [5, 4], pointRadius: 0},
-      {label: "Zone B/C line", data: [{x: y0, y: LOK.zBC}, {x: now, y: LOK.zBC}], borderColor: "rgba(190,45,45,.7)", borderWidth: 1, borderDash: [2, 3], pointRadius: 0}]},
+      {label: "Last 12 months", data: thisYr, borderColor: "#3b9cff", borderWidth: 2.5, pointRadius: 0},
+      {label: "Year before", data: lastYr, borderColor: "#ff9a4d", borderWidth: 2, borderDash: [5, 4], pointRadius: 0},
+      {label: "Zone B/C line", data: [{x: y0, y: LOK.zBC}, {x: now, y: LOK.zBC}], borderColor: "#e5484d", borderWidth: 1.5, borderDash: [4, 3], pointRadius: 0}]},
       options: (o => { o.plugins.tooltip.callbacks.title = i => new Date(i[0].parsed.x).toLocaleDateString([], {month: "short", day: "numeric", year: "numeric"});
         o.scales.x.ticks.callback = v => new Date(v).toLocaleDateString([], {month: "short"}); return o; })({...baseOpts(365 * DAY, "ft"), parsing: false})});
   }
