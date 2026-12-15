@@ -82,6 +82,14 @@ header h1{font-size:19px;line-height:1.1;margin:0;font-weight:800;letter-spacing
 #legend{position:absolute;left:12px;bottom:92px;z-index:2;background:color-mix(in srgb,var(--panel) 92%,transparent);border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:13px;display:grid;gap:6px;max-width:260px}
 #legend .row{display:flex;align-items:center;gap:8px}
 #legend i{display:inline-block;width:12px;height:12px;border-radius:50%;flex:none}
+#legend{max-height:calc(100% - 120px);overflow:auto}
+#legend .lgHead{display:flex;align-items:center;justify-content:space-between;gap:10px;background:none;border:0;padding:0;color:inherit;font:inherit;font-weight:700;cursor:pointer;width:100%;text-align:left}
+#legend .lgHead span{color:var(--mute);font-weight:600;font-size:12px}
+#legend h5{margin:8px 0 2px;font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--mute)}
+#legend .sym{display:grid;grid-template-columns:30px 1fr;align-items:center;gap:8px;line-height:1.3}
+#legend .sym svg{width:30px;height:20px}
+#legend .sym small{display:block;color:var(--mute);font-size:11.5px}
+#legend .chips{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:12px}
 #legend .bar{height:8px;border-radius:4px;flex:1;background:linear-gradient(90deg,var(--low),#d9dde1,var(--high))}
 #scrub{position:absolute;left:12px;right:12px;bottom:24px;z-index:2;display:flex;gap:12px;align-items:flex-start;background:rgba(11,22,32,.88);border:1px solid #23384a;border-radius:12px;padding:8px 14px 4px}
 #scrub button{flex:none;width:40px;height:40px;border-radius:50%;border:0;background:var(--key);color:#101418;font-weight:800}
@@ -99,7 +107,7 @@ aside{border-inline-start:1px solid var(--line);background:var(--panel);display:
 @media(max-width:900px){
   #main{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) 46vh}
   aside{border-inline-start:0;border-top:1px solid var(--line)}
-  #legend{display:none}
+  #legend{max-width:220px;bottom:auto;top:12px}
 }
 </style>
 <div id="main">
@@ -846,19 +854,47 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
   requestAnimationFrame(frame);
 
   /* ── legend: says exactly what each color, size and motion means ── */
+  // Legend: collapsible; explains every symbol on the map. Open/closed is remembered in this browser.
+  S.legendOpen = (() => { try { const v = localStorage.getItem("sfwmdLegend"); return v == null ? innerWidth > 900 : v === "1"; } catch (_) { return true; } })();
   function renderLegend() {
     const el = $("#legend"); if (!el) return;
     const basis = S.stations.some(s => s.kind === "stage" && normalFor(s)) ? `the normal for ${MONTHS[new Date(S.when ?? Date.now()).getMonth()]} at that gauge, across its whole record` :
       S.stations.some(s => s.kind === "stage" && s.max_2y != null && s.max_2y - s.min_2y > 0.05) ? "its 2-year range" : "its last 30 days (longer history still loading)";
-    const sw = c => `<i style="background:rgb(${c.join(",")})"></i>`;
-    el.innerHTML = (S.rainFocus ? `<div class="row"><b>Rain, last 24 h</b></div><div class="row">${sw([140,185,250])}under ¼ in</div><div class="row">${sw([77,141,247])}¼–1 in</div><div class="row">${sw([44,96,222])}1–2 in</div><div class="row">${sw([26,58,170])}over 2 in</div>` :
-      `<div class="row"><b>Water level vs normal</b></div>
-       <div class="row" style="font-size:12px;color:var(--mute)">Compared with ${basis}</div>` +
-      COND.slice().reverse().map(c => `<div class="row">${sw(c.c)}${c.name}</div>`).join("") +
-      `<div class="row" style="margin-top:4px"><b>Flow (cfs)</b></div>
-       <div class="row">${sw([25,215,235])}under 500 &nbsp;${sw([255,216,74])}500–2,000 &nbsp;${sw([255,140,40])}2,000+</div>
-       <div class="row" style="font-size:12px;color:var(--mute)">${S.view3d ? "Bar height = flow. Taller = more water moving. Levels and rain lie flat." :
-         "Arrows: water moving into or out of Lake O. Pulsing rings: other structures passing water. Moving dashes: water running along the canal. Gray: closed."}</div>`);
+    const rgb = c => `rgb(${c.join(",")})`, sw = c => `<i style="background:${rgb(c)}"></i>`;
+    const svg = inner => `<svg viewBox="0 0 30 20" aria-hidden="true">${inner}</svg>`;
+    const sym = (icon, title, note) => `<div class="sym">${icon}<div>${title}${note ? `<small>${note}</small>` : ""}</div></div>`;
+    const dot = (r, c) => svg(`<circle cx="15" cy="10" r="${r}" fill="${rgb(c)}" stroke="#101418" stroke-width="1.2"/>`);
+    const dia = (r, c) => svg(`<rect x="${15 - r}" y="${10 - r}" width="${2 * r}" height="${2 * r}" transform="rotate(45 15 10)" fill="${rgb(c)}" stroke="#101418"/>`);
+    const sq = c => svg(`<rect x="10" y="5" width="10" height="10" fill="${rgb(c)}" stroke="#fff"/>`);
+    const Y = [255, 216, 74], O = [255, 140, 40], C = [25, 215, 235];
+    const head = `<button class="lgHead" aria-expanded="${S.legendOpen}" aria-controls="lgBody">Legend <span>${S.legendOpen ? "Hide ▾" : "Show ▸"}</span></button>`;
+    let body;
+    if (S.rainFocus) body = `<h5>Rain gauges, last 24 h</h5>` +
+      [[[140,185,250], "under ¼ in"], [[77,141,247], "¼–1 in"], [[44,96,222], "1–2 in"], [[26,58,170], "over 2 in"]].map(([c, t]) => sym(sq(c), t)).join("") +
+      `<small style="color:var(--mute)">Bigger square = more rain.</small>`;
+    else body =
+      `<h5>Water level gauges</h5>` +
+      sym(dot(6, COND[2].c), "Level gauge", `Color compares the level with ${basis}.`) +
+      `<div class="chips">${COND.slice().reverse().map(c => `<span>${sw(c.c)} ${c.name}</span>`).join("")}<span>${sw(NOCOND)} No normal yet</span></div>` +
+      sym(dot(4, COND[2].c), "Small dot", "Tailwater: the level on the downstream side of a structure.") +
+      `<h5>Structures (pumps, gates, spillways)</h5>` +
+      (S.view3d ? sym(svg(`<rect x="11" y="2" width="8" height="16" rx="2" fill="${rgb(Y)}"/>`), "Bar", "Height = water passing (cfs). Taller = more water.")
+        : sym(dia(6, Y), "Diamond", "Water passing through. Bigger = more cfs.") +
+          `<div class="chips"><span>${sw(C)} under 500 cfs</span><span>${sw(Y)} 500–2,000</span><span>${sw(O)} 2,000+</span></div>` +
+          sym(dia(3.5, [105, 115, 125]), "Small gray diamond", "Closed, or under 5 cfs.")) +
+      (S.view3d ? "" :
+      `<h5>Moving water</h5>` +
+      sym(svg(`<path d="M3 10h18" stroke="${rgb(O)}" stroke-width="4"/><path d="M19 4l8 6-8 6z" fill="${rgb(O)}"/>`), "Arrow", "Water flowing into or out of Lake Okeechobee, labeled with cfs.") +
+      sym(svg(`<circle cx="15" cy="10" r="4" fill="none" stroke="${rgb(Y)}" stroke-width="1.6"/><circle cx="15" cy="10" r="8" fill="none" stroke="${rgb(Y)}" stroke-opacity=".45" stroke-width="1.4"/>`),
+        "Pulsing rings", "Another structure passing water. Faster and bigger = more flow.") +
+      sym(svg(`<path d="M1 10h28" stroke="${rgb(C)}" stroke-opacity=".25" stroke-width="5"/><path d="M1 10h28" stroke="${rgb(C)}" stroke-width="2" stroke-dasharray="6 5"/>`),
+        "Moving dashes", S.show.canalFlow ? "Water running along a canal, in the direction it moves. Turn off on the Map tab." : "Water running along canals — turned off; switch on in the Map tab.")) +
+      `<h5>Map</h5>` +
+      sym(svg(`<path d="M1 12c8-6 18 2 28-4" stroke="rgb(25,160,230)" stroke-width="2" fill="none"/>`), "Blue line", "SFWMD primary canal.") +
+      sym(sq([77,141,247]), "Square", "Rain gauge (see the Rainfall tab).") +
+      `<small style="color:var(--mute)">Click any symbol for its readings and history.</small>`;
+    el.innerHTML = head + `<div id="lgBody" style="display:${S.legendOpen ? "grid" : "none"};gap:6px">${body}</div>`;
+    el.querySelector(".lgHead").onclick = () => { S.legendOpen = !S.legendOpen; try { localStorage.setItem("sfwmdLegend", S.legendOpen ? "1" : "0"); } catch (_) {} renderLegend(); };
   }
 
   /* ───────────── Time handling ───────────── */
