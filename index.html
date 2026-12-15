@@ -518,18 +518,19 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
   const rain3d = (() => {
     const R = {nx: 120, ny: 150, frames: [], f: 0, playing: false, raf: 0, src: null, key: null, max: 1, peak: null};
     const gridXY = (i, j) => [RAIN_BOX[0] + (RAIN_BOX[2] - RAIN_BOX[0]) * i / (R.nx - 1), RAIN_BOX[3] - (RAIN_BOX[3] - RAIN_BOX[1]) * j / (R.ny - 1)];
-    async function radarWindow(rf) {
+    async function radarWindow(h) {                              // raw values (no colour classes) for one accumulation window
       const url = MRMS + "/exportImage?" + new URLSearchParams({bbox: RAIN_BOX.join(","), bboxSR: 4326, imageSR: 4326, size: `${R.nx},${R.ny}`,
-        format: "bsq", pixelType: "F32", renderingRule: JSON.stringify({rasterFunction: rf}), f: "image"});
-      const a = new Float32Array(await (await fetch(url)).arrayBuffer());
-      if (a.length !== R.nx * R.ny) throw new Error("radar grid size");
-      return a.map(v => v > 0 && v < 2000 ? v / 25.4 : 0);          // service values are millimetres → inches
+        format: "bsq", pixelType: "F32", renderingRule: JSON.stringify({rasterFunction: "None"}),
+        mosaicRule: JSON.stringify({where: `name='conus_QPE_${String(h).padStart(2, "0")}H'`}), f: "image"});
+      const buf = await (await fetch(url)).arrayBuffer(), n = R.nx * R.ny;
+      if (buf.byteLength < n * 4) throw new Error("radar grid came back short");
+      return new Float32Array(buf, 0, n).map(v => v > 0 && v < 2000 ? v / 25.4 : 0);   // millimetres → inches (a bit mask follows the grid)
     }
     async function loadRadar() {
       const ends = await fetch(MRMS + "/query?" + new URLSearchParams({where: "name LIKE 'conus_QPE_%'", outFields: "name,idp_validendtime", returnGeometry: false, f: "json"})).then(r => r.json());
       const end = Math.max(...ends.features.map(f => f.attributes.idp_validendtime));
       const hrs = [72, 48, 24, 12, 6, 3, 1];
-      const W = await Promise.all(hrs.map(h => radarWindow(`rft_${h}hr`)));
+      const W = await Promise.all(hrs.map(h => radarWindow(h)));
       const tot = W[0], frames = [{t: end - 72 * 3.6e6, g: new Float32Array(tot.length)}];
       hrs.slice(1).forEach((h, k) => frames.push({t: end - h * 3.6e6, g: tot.map((v, i) => Math.max(0, v - W[k + 1][i]))}));
       frames.push({t: end, g: tot});
