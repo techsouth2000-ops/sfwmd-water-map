@@ -539,11 +539,11 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
     }
     async function loadGauges(a, b) {
       const g = S.stations.filter(s => s.kind === "rain");
-      const rows = Date.now() - a < CONFIG.hourlyKeepDays * DAY ? await DATA.hourly(g.map(s => s.series), a, b)
-        : (await DATA.daily(`series IN (${inList(g.map(s => s.series))})`, a, b)).map(r => ({series: r.series, t: r.d, v: r.v_sum}));
+      const {rows, hourly} = await mixedRows(g.map(s => s.series), a, b);
       const by = new Map(); for (const r of rows) if (r.v != null) (by.get(r.series) || by.set(r.series, []).get(r.series)).push(r);
       const gs = g.filter(s => by.get(s.series)?.length).map(s => ({s, rows: by.get(s.series).sort((p, q) => p.t - q.t)}));
-      if (gs.length < 3) throw new Error("rain gauge history for this period isn't loaded yet");
+      if (gs.length < 3) throw new Error(hourly ? "rain gauge history for this period isn't loaded yet"
+        : "hourly rain only goes back 45 days, and daily rain history is still loading for older dates");
       const N = 36, frames = [];
       // weights for each grid cell to each gauge (inverse distance squared), computed once
       const W = [], cells = R.nx * R.ny;
@@ -556,7 +556,7 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
         for (let c = 0; c < cells; c++) { if (near[c] > 25) continue; let v = 0; const w = W[c]; for (let i = 0; i < w.length; i++) v += w[i] * acc[i]; grid[c] = v * Math.max(0, Math.min(1, (25 - near[c]) / 10)); }
         frames.push({t, g: grid});
       }
-      return {label: `SFWMD rain gauges (${gs.length}), spread between gauges`, frames};
+      return {label: `SFWMD rain gauges (${gs.length}), spread between gauges${hourly ? "" : "; daily totals before the last 45 days"}`, frames};
     }
     // keep the surface on land, like a relief model of the state (Esri's public US states layer, generalized)
     async function landMask() {
@@ -1464,6 +1464,16 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
     return {inn, out, tin: sum(inn.map(x => x[1])), tout: sum(out.map(x => x[1])), known};
   }
 
+  // Readings for a period: hourly where the 45-day hourly table still has them, daily totals/averages before that.
+  async function mixedRows(names, a, b) {
+    const d0 = new Date(Date.now() - CONFIG.hourlyKeepDays * DAY + DAY); d0.setHours(0, 0, 0, 0);
+    const cut = d0.getTime();                                    // midnight after the oldest full hourly day
+    const out = [];
+    if (b > cut) out.push(...await DATA.hourly(names, Math.max(a, cut), b));
+    if (a < cut) out.push(...(await DATA.daily(`series IN (${inList(names)})`, a - DAY / 2, Math.min(b, cut))).filter(r => r.d < cut)
+      .map(r => ({series: r.series, t: r.d, v: r.kind === "rain" ? r.v_sum : r.v_mean})));
+    return {rows: out, hourly: a >= cut};
+  }
   /* ── period summary: what happened between two times ── */
   const PERIOD = {key: null, data: null, busy: null};
   const AF_PER_CFS_DAY = 1.9835;                              // 1 cfs for a day ≈ 1.98 acre-feet
@@ -1476,11 +1486,8 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
       const rainS = S.stations.filter(s => s.kind === "rain" && s.x > x0 && s.x < x1 && s.y > y0 && s.y < y1).map(s => s.series);
       const flowS = [...LAKE_IN, ...LAKE_OUT].flatMap(n => (S.bySite.get(n) || []).filter(s => s.kind === "flow").map(s => s.series));
       const placeS = PLACES.flatMap(pl => pl.series);
-      const hourly = Date.now() - a < CONFIG.hourlyKeepDays * DAY - HOUR;
       const names = [...new Set([...placeS, ...flowS, ...rainS])];
-      let rows = [];
-      if (hourly) rows = await DATA.hourly(names, a, b);
-      else rows = (await DATA.daily(`series IN (${inList(names)})`, a, b)).map(r => ({series: r.series, t: r.d, v: r.kind === "rain" ? r.v_sum : r.v_mean}));
+      const {rows, hourly} = await mixedRows(names, a, b);
       const by = new Map(); for (const r of rows) if (r.v != null) (by.get(r.series) || by.set(r.series, []).get(r.series)).push(r);
       for (const l of by.values()) l.sort((p, q) => p.t - q.t);
       const covered = l => l?.length && l[0].t <= a + (hourly ? 3 * HOUR : 1.5 * DAY) && l.at(-1).t >= b - (hourly ? 3 * HOUR : 1.5 * DAY);
