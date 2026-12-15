@@ -443,8 +443,26 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
       if (g) selectSite(g.graphic.attributes.site);
     });
     reactiveUtils.watch(() => [v.stationary, v.extent], () => FLOW.dirty = true);
+    v.when(() => mapTrouble(false), e => mapTrouble(true, e));
+    reactiveUtils.watch(() => v.fatalError, e => mapTrouble(!!e, e));
     reactiveUtils.watch(() => Math.round(v.zoom || 0), () => drawPoints());
     return v;
+  }
+  function mapTrouble(on, e) {
+    let el = $("#mapTrouble");
+    if (!on) { if (el) el.hidden = true; return; }
+    console.warn("Map can't draw:", e);
+    if (!el) { el = document.createElement("div"); el.id = "mapTrouble"; el.setAttribute("role", "alert");
+      el.style.cssText = "position:absolute;inset:0;display:grid;place-items:center;z-index:5;padding:24px;text-align:center";
+      $("#view").parentElement.appendChild(el); }
+    const gl = /webgl/i.test(e?.name || "") || /webgl/i.test(e?.message || "");
+    el.innerHTML = `<div style="max-width:420px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px">
+      <b>The map can't draw right now.</b>
+      <p class="sub" style="margin:8px 0 12px">${gl ? "Your browser has switched off graphics acceleration (WebGL), which the map needs. Close every browser window and reopen it; if that doesn't help, turn on \"Use graphics acceleration when available\" in the browser's settings." : "The map engine stopped. Try again, or reload the page."}
+      The Briefing, Stations and Rainfall tabs still work.</p>
+      <button class="btn primary" id="mapRetry">Try again</button></div>`;
+    el.hidden = false;
+    $("#mapRetry").onclick = () => { if (view.fatalError) view.tryFatalErrorRecovery(); else location.reload(); };
   }
   function switchView(is3d) {
     if (S.view3d === is3d) return;
@@ -705,16 +723,20 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
       for (const ch of CANAL.edges) { const pts = ch.ids.map(i => sp.get(i)); ch.pts = pts.every(Boolean) ? pts : null;
         ch.vis = ch.pts && ch.pts.some(p => p[0] > -40 && p[1] > -40 && p[0] < w + 40 && p[1] < h + 40); }
     }
-    const speed = 26;                                              // px per second
-    for (const pass of [0, 1]) for (const ch of CANAL.edges) {
-      if (!ch.vis) continue;
-      const mag = Math.log10(ch.q + 1), rgb = flowColor(ch.q).join(","), P = ch.pts;
+    const speed = 26, vis = CANAL.edges.filter(ch => ch.vis);
+    const glow = new Map();                                        // one stroke per color for the faint channel
+    for (const ch of vis) { const k = flowColor(ch.q).join(","); (glow.get(k) || glow.set(k, []).get(k)).push(ch); }
+    ctx.setLineDash([]);
+    for (const [rgb, list] of glow) { ctx.beginPath();
+      for (const ch of list) { const P = ch.pts; ctx.moveTo(P[0][0], P[0][1]); for (let i = 1; i < P.length; i++) ctx.lineTo(P[i][0], P[i][1]); }
+      ctx.strokeStyle = `rgba(${rgb},0.16)`; ctx.lineWidth = 4; ctx.stroke(); }
+    // moving dashes: at most 450 strokes a frame, biggest flows first
+    const dash = vis.length > 450 ? vis.slice().sort((a, b) => b.q - a.q).slice(0, 450) : vis;
+    for (const ch of dash) {
+      const mag = Math.log10(ch.q + 1), P = ch.pts;
       ctx.beginPath(); ctx.moveTo(P[0][0], P[0][1]); for (let i = 1; i < P.length; i++) ctx.lineTo(P[i][0], P[i][1]);
-      if (pass === 0) { ctx.setLineDash([]); ctx.strokeStyle = `rgba(${rgb},0.16)`; ctx.lineWidth = 3 + mag; }
-      else {                                                      // dashes move away from the structure downstream, toward it upstream
-        ctx.setLineDash([6 + mag * 2, 12]); ctx.lineDashOffset = ch.d0 * CANAL.pxkm - ch.dir * t * (speed + mag * 8);
-        ctx.strokeStyle = `rgba(${rgb},0.9)`; ctx.lineWidth = 1.5 + mag * 0.45; }
-      ctx.stroke();
+      ctx.setLineDash([6 + mag * 2, 12]); ctx.lineDashOffset = ch.d0 * CANAL.pxkm - ch.dir * t * (speed + mag * 8);
+      ctx.strokeStyle = `rgba(${flowColor(ch.q).join(",")},0.9)`; ctx.lineWidth = 1.5 + mag * 0.45; ctx.stroke();
     }
     ctx.setLineDash([]); ctx.lineDashOffset = 0;
   }
@@ -746,7 +768,9 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
     FLOW.dirty = false;
   }
   function frame(now) {
-    const c = FLOW.canvas, ctx = c.getContext("2d"), dpr = devicePixelRatio || 1;
+    if (now - (FLOW.lastDraw || 0) < 32) { requestAnimationFrame(frame); return; }   // ~30 fps is plenty and keeps the graphics card cool
+    FLOW.lastDraw = now;
+    const c = FLOW.canvas, ctx = c.getContext("2d"), dpr = 1;
     const box = c.parentElement.getBoundingClientRect(), w = Math.round(box.width), h = Math.round(box.height);
     if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); FLOW.dirty = true; }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1521,7 +1545,7 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
   (async () => {
     try {
       await loadStations();
-      await view.when();
+      await view.when().catch(() => {});
       await setWhen(Date.now());
       loadCanals();
       if ($("#pBrief").classList.contains("on")) renderBriefing();
