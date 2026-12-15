@@ -89,6 +89,9 @@ header h1{font-size:19px;line-height:1.1;margin:0;font-weight:800;letter-spacing
 #legend .sym{display:grid;grid-template-columns:30px 1fr;align-items:center;gap:8px;line-height:1.3}
 #legend .sym svg{width:30px;height:20px}
 #legend .sym small{display:block;color:var(--mute);font-size:11.5px}
+#rain3dCard{position:absolute;right:12px;top:12px;z-index:3;width:290px;background:color-mix(in srgb,var(--panel) 94%,transparent);border:1px solid var(--line);border-radius:14px;padding:12px 14px;font-size:13px}
+#rain3dCard .r3row{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:4px 0}
+#rain3dCard select{height:34px;border:1px solid var(--line);border-radius:9px;background:var(--panel);color:inherit;padding:0 6px;font:inherit}
 #legend .chips{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:12px}
 #legend .bar{height:8px;border-radius:4px;flex:1;background:linear-gradient(90deg,var(--low),#d9dde1,var(--high))}
 #scrub{position:absolute;left:12px;right:12px;bottom:24px;z-index:2;display:flex;gap:12px;align-items:flex-start;background:rgba(11,22,32,.88);border:1px solid #23384a;border-radius:12px;padding:8px 14px 4px}
@@ -118,6 +121,16 @@ aside{border-inline-start:1px solid var(--line);background:var(--panel);display:
       <div class="rail"><input id="slider" type="range" min="0" max="168" step="1" value="168" aria-label="Time in the last 7 days"><div id="ticks"></div></div></div>
     <div id="demo">Sample data — add your layer URL to show SFWMD data</div>
     <div id="legend"></div>
+    <div id="rain3dCard" hidden>
+      <b>How much rain piled up</b>
+      <p class="sub" id="r3Span" style="margin:2px 0 6px"></p>
+      <div class="r3row"><span id="r3When">–</span><span>Highest: <b id="r3Max">–</b></span></div>
+      <div id="r3Ramp"></div>
+      <div class="r3row" style="margin-top:8px">
+        <select id="r3Src" aria-label="Rain source"><option value="radar">Radar · last 72 h</option><option value="gauges">Gauges · picked period</option></select>
+        <button class="btn primary" id="r3Play">▶ Play</button></div>
+      <p class="note" id="r3Note" style="margin:6px 0 0"></p>
+    </div>
   </div>
 
   <aside>
@@ -426,8 +439,8 @@ const S = {
 };
 
 require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView", "esri/layers/GraphicsLayer",
-         "esri/layers/FeatureLayer", "esri/Graphic", "esri/geometry/Point", "esri/geometry/Extent", "esri/core/reactiveUtils"],
-(esriConfig, EsriMap, MapView, SceneView, GraphicsLayer, FeatureLayer, Graphic, Point, Extent, reactiveUtils) => {
+         "esri/layers/FeatureLayer", "esri/Graphic", "esri/geometry/Point", "esri/geometry/Extent", "esri/core/reactiveUtils", "esri/geometry/Mesh"],
+(esriConfig, EsriMap, MapView, SceneView, GraphicsLayer, FeatureLayer, Graphic, Point, Extent, reactiveUtils, Mesh) => {
   if (CONFIG.apiKey) esriConfig.apiKey = CONFIG.apiKey;
   if (DEMO) $("#demo").style.display = "block";
 
@@ -435,7 +448,8 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
     renderer: {type: "simple", symbol: {type: "simple-line", color: [25, 160, 230, 0.75], width: 1.6}}, popupEnabled: false});
   const points = new GraphicsLayer({title: "Stations", elevationInfo: {mode: "relative-to-ground"}});
   const labels = new GraphicsLayer({title: "Labels", elevationInfo: {mode: "relative-to-ground"}});
-  const map = new EsriMap({basemap: "dark-gray-vector", ground: "world-elevation", layers: [canals, points, labels]});
+  const rainLayer = new GraphicsLayer({title: "Rain in 3D", visible: false, elevationInfo: {mode: "absolute-height"}});
+  const map = new EsriMap({basemap: "dark-gray-vector", ground: "world-elevation", layers: [canals, points, labels, rainLayer]});
   const home = new Extent({xmin: CONFIG.bbox[0], ymin: CONFIG.bbox[1], xmax: CONFIG.bbox[2], ymax: CONFIG.bbox[3], spatialReference: {wkid: 4326}});
   const FLOW = {paths: [], dirty: true, canvas: $("#flow"), last: performance.now()};
   let view = makeView(false);
@@ -443,7 +457,7 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
   function makeView(is3d) {
     const opts = {container: "view", map, constraints: is3d ? {} : {minZoom: 7}, ui: {components: ["zoom", "compass", "attribution"]},
       popupEnabled: false, highlightOptions: {color: "#ffd84a"}};
-    const v = is3d ? new SceneView({...opts, camera: {position: {longitude: -80.72, latitude: 25.55, z: 70000}, tilt: 58, heading: 0},
+    const v = is3d ? new SceneView({...opts, camera: {position: {longitude: -80.95, latitude: 24.35, z: 150000}, tilt: 52, heading: 4},
       environment: {lighting: {type: "virtual"}, atmosphereEnabled: true}}) : new MapView({...opts, extent: home});
     v.on("click", async e => {
       const hit = await v.hitTest(e, {include: [points]});
@@ -483,8 +497,131 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
     view = makeView(is3d);
     if (!is3d) view.when(() => view.goTo(vp, {animate: false}).catch(() => {}));
     $("#v2d").setAttribute("aria-pressed", !is3d); $("#v3d").setAttribute("aria-pressed", is3d);
+    points.visible = labels.visible = !is3d; rainLayer.visible = is3d;
+    $("#rain3dCard").hidden = !is3d; $("#scrub").style.visibility = is3d ? "hidden" : "";
     drawPoints(); FLOW.dirty = true;
+    if (is3d) rain3d.start(); else rain3d.stop();
   }
+
+  /* ───────────── 3D rain: a raised surface whose height and color show how much rain piled up ─────────────
+     Two sources:
+       • Radar (NWS MRMS, 1 km): the last 72 hours. The service keeps 1-, 3-, 6-, 12-, 24-, 48- and 72-hour totals
+         ending now, so the total since 72 h ago at each of those times is 72h − (total of the window still to come).
+       • Gauges (SFWMD): any period picked with "Period…", spread between gauges by inverse-distance weighting. */
+  const MRMS = "https://mapservices.weather.noaa.gov/raster/rest/services/obs/mrms_qpe/ImageServer";
+  const RAIN_BOX = [-81.95, 25.15, -79.95, 27.75];             // Lake O, EAA, STAs, WCAs and the east coast
+  const RAMP = [[0, [22, 52, 120]], [0.15, [30, 110, 200]], [0.3, [40, 190, 220]], [0.45, [70, 200, 120]], [0.6, [250, 220, 60]],
+                [0.75, [250, 140, 40]], [0.88, [235, 50, 70]], [1, [240, 90, 210]]];
+  const rampAt = f => { f = Math.max(0, Math.min(1, f)); for (let i = 1; i < RAMP.length; i++) if (f <= RAMP[i][0]) {
+    const [a, ca] = RAMP[i - 1], [b, cb] = RAMP[i], k = (f - a) / (b - a); return ca.map((c, j) => Math.round(c + (cb[j] - c) * k)); } return RAMP.at(-1)[1]; };
+  const niceMax = v => { for (const m of [0.5, 1, 2, 3, 4, 6, 8, 12, 18, 24, 36]) if (v <= m) return m; return Math.ceil(v / 12) * 12; };
+  const rain3d = (() => {
+    const R = {nx: 120, ny: 150, frames: [], f: 0, playing: false, raf: 0, src: null, key: null, max: 1, peak: null};
+    const gridXY = (i, j) => [RAIN_BOX[0] + (RAIN_BOX[2] - RAIN_BOX[0]) * i / (R.nx - 1), RAIN_BOX[3] - (RAIN_BOX[3] - RAIN_BOX[1]) * j / (R.ny - 1)];
+    async function radarWindow(rf) {
+      const url = MRMS + "/exportImage?" + new URLSearchParams({bbox: RAIN_BOX.join(","), bboxSR: 4326, imageSR: 4326, size: `${R.nx},${R.ny}`,
+        format: "bsq", pixelType: "F32", renderingRule: JSON.stringify({rasterFunction: rf}), f: "image"});
+      const a = new Float32Array(await (await fetch(url)).arrayBuffer());
+      if (a.length !== R.nx * R.ny) throw new Error("radar grid size");
+      return a.map(v => v > 0 && v < 2000 ? v / 25.4 : 0);          // service values are millimetres → inches
+    }
+    async function loadRadar() {
+      const ends = await fetch(MRMS + "/query?" + new URLSearchParams({where: "name LIKE 'conus_QPE_%'", outFields: "name,idp_validendtime", returnGeometry: false, f: "json"})).then(r => r.json());
+      const end = Math.max(...ends.features.map(f => f.attributes.idp_validendtime));
+      const hrs = [72, 48, 24, 12, 6, 3, 1];
+      const W = await Promise.all(hrs.map(h => radarWindow(`rft_${h}hr`)));
+      const tot = W[0], frames = [{t: end - 72 * 3.6e6, g: new Float32Array(tot.length)}];
+      hrs.slice(1).forEach((h, k) => frames.push({t: end - h * 3.6e6, g: tot.map((v, i) => Math.max(0, v - W[k + 1][i]))}));
+      frames.push({t: end, g: tot});
+      return {label: "Radar estimate (NWS MRMS), last 72 hours", frames};
+    }
+    async function loadGauges(a, b) {
+      const g = S.stations.filter(s => s.kind === "rain");
+      const rows = Date.now() - a < CONFIG.hourlyKeepDays * DAY ? await DATA.hourly(g.map(s => s.series), a, b)
+        : (await DATA.daily(`series IN (${inList(g.map(s => s.series))})`, a, b)).map(r => ({series: r.series, t: r.d, v: r.v_sum}));
+      const by = new Map(); for (const r of rows) if (r.v != null) (by.get(r.series) || by.set(r.series, []).get(r.series)).push(r);
+      const gs = g.filter(s => by.get(s.series)?.length).map(s => ({s, rows: by.get(s.series).sort((p, q) => p.t - q.t)}));
+      if (gs.length < 3) throw new Error("rain gauge history for this period isn't loaded yet");
+      const N = 36, frames = [];
+      // weights for each grid cell to each gauge (inverse distance squared), computed once
+      const W = [], cells = R.nx * R.ny;
+      for (let c = 0; c < cells; c++) { const [x, y] = gridXY(c % R.nx, Math.floor(c / R.nx)); const w = gs.map(o => 1 / Math.max(0.25, kmDist([x, y], [o.s.x, o.s.y])) ** 2); const sw = w.reduce((p, q) => p + q, 0); W.push(w.map(v => v / sw)); }
+      // far from every gauge the surface fades to "no data" rather than inventing rain
+      const near = new Float32Array(cells); for (let c = 0; c < cells; c++) { const [x, y] = gridXY(c % R.nx, Math.floor(c / R.nx)); near[c] = Math.min(...gs.map(o => kmDist([x, y], [o.s.x, o.s.y]))); }
+      for (let k = 0; k <= N; k++) {
+        const t = a + (b - a) * k / N, acc = gs.map(o => o.rows.reduce((p, r) => p + (r.t <= t ? (r.v || 0) : 0), 0));
+        const grid = new Float32Array(cells);
+        for (let c = 0; c < cells; c++) { if (near[c] > 25) continue; let v = 0; const w = W[c]; for (let i = 0; i < w.length; i++) v += w[i] * acc[i]; grid[c] = v * Math.max(0, Math.min(1, (25 - near[c]) / 10)); }
+        frames.push({t, g: grid});
+      }
+      return {label: `SFWMD rain gauges (${gs.length}), spread between gauges`, frames};
+    }
+    function meshFor(grid) {
+      const {nx, ny} = R, pos = new Float64Array(nx * ny * 3), col = new Uint8Array(nx * ny * 4), H = 22000 / R.max * S.exag;
+      for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+        const c = j * nx + i, v = grid[c], [x, y] = gridXY(i, j), rgb = v < 0.02 ? [18, 30, 60] : rampAt(v / R.max);
+        pos.set([x, y, 60 + v * H], c * 3); col.set([...rgb, v < 0.02 ? 70 : 235], c * 4);
+      }
+      const faces = new Uint32Array((nx - 1) * (ny - 1) * 6); let k = 0;
+      for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) { const a = j * nx + i, b = a + 1, c = a + nx, d = c + 1; faces.set([a, c, b, b, c, d], k); k += 6; }
+      return new Mesh({vertexAttributes: {position: pos, color: col}, components: [{faces, shading: "smooth"}], spatialReference: {wkid: 4326}});
+    }
+    function show(fIdx, frac) {
+      const fr = R.frames; if (!fr.length) return;
+      const A = fr[fIdx], B = fr[Math.min(fr.length - 1, fIdx + 1)], g = frac ? A.g.map((v, i) => v + (B.g[i] - v) * frac) : A.g;
+      rainLayer.removeAll();
+      rainLayer.add(new Graphic({geometry: meshFor(g), symbol: {type: "mesh-3d", symbolLayers: [{type: "fill", material: {color: [255, 255, 255, 1]}}]}}));
+      const t = A.t + (B.t - A.t) * (frac || 0);
+      $("#r3When").textContent = `${fmtDT(t)}`;
+      let mx = 0, mi = 0; for (let i = 0; i < g.length; i++) if (g[i] > mx) { mx = g[i]; mi = i; }
+      $("#r3Max").textContent = mx >= 0.01 ? `${fmt2(mx)} in` : "no rain yet";
+      if (mx >= 0.05) { const [x, y] = gridXY(mi % R.nx, Math.floor(mi / R.nx));
+        rainLayer.add(new Graphic({geometry: new Point({longitude: x, latitude: y, z: 60 + mx * 22000 / R.max * S.exag + 2500}),
+          symbol: {type: "point-3d", symbolLayers: [{type: "text", text: `${fmt2(mx)}"`, size: 16, material: {color: "white"}, halo: {color: [16, 20, 24], size: 1.5}}],
+            verticalOffset: {screenLength: 30, maxWorldLength: 20000}, callout: {type: "line", size: 1, color: "white"}}})); }
+    }
+    function legend() {
+      const steps = [0, 0.25, 0.5, 0.75, 1].map(f => R.max * f);
+      $("#r3Ramp").innerHTML = `<div style="height:10px;border-radius:5px;background:linear-gradient(90deg,${RAMP.map(([f, c]) => `rgb(${c}) ${f * 100}%`).join(",")})"></div>
+        <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--mute)">${steps.map(v => `<span>${v < 1 ? fmt2(v) : Math.round(v * 10) / 10}</span>`).join("")}</div>
+        <div style="font-size:11px;color:var(--mute)">inches · taller = more rain</div>`;
+      renderLegend();
+    }
+    function play() {
+      cancelAnimationFrame(R.raf); if (!R.frames.length) return;
+      R.playing = true; $("#r3Play").textContent = "❚❚ Pause";
+      const dur = 9000, n = R.frames.length - 1, t0 = performance.now() - (R.f / n) * dur;
+      let last = 0;
+      const step = now => { if (!R.playing) return;
+        const p = Math.min(1, (now - t0) / dur), x = p * n, i = Math.min(n - 1, Math.floor(x));
+        if (now - last > 110) { show(i, x - i); last = now; R.f = x; }                 // ~9 frames a second
+        if (p >= 1) { R.playing = false; R.f = n; show(n, 0); $("#r3Play").textContent = "↻ Replay"; return; }
+        R.raf = requestAnimationFrame(step); };
+      R.raf = requestAnimationFrame(step);
+    }
+    function pause() { R.playing = false; cancelAnimationFrame(R.raf); $("#r3Play").textContent = "▶ Play"; }
+    async function start() {
+      const want = $("#r3Src").value === "gauges" || S.range?.user ? "gauges" : "radar";
+      $("#r3Src").value = want;
+      const key = want === "radar" ? "radar" : `g${S.range?.a}-${S.range?.b}`;
+      if (R.key !== key) {
+        pause(); R.frames = []; rainLayer.removeAll(); $("#r3Note").textContent = "Loading rain…"; $("#r3Max").textContent = "…";
+        try {
+          let out;
+          if (want === "radar") out = await loadRadar();
+          else { const Rg = S.range?.user ? S.range : {a: Date.now() - 7 * DAY, b: Date.now()}; out = await loadGauges(Rg.a, Rg.b); }
+          R.frames = out.frames; R.key = key; R.f = 0;
+          let mx = 0; for (const v of out.frames.at(-1).g) if (v > mx) mx = v; R.max = niceMax(Math.max(0.25, mx));
+          $("#r3Note").textContent = out.label + ".";
+          $("#r3Span").textContent = `${fmtDT(out.frames[0].t)} → ${fmtDT(out.frames.at(-1).t)}`;
+        } catch (e) { $("#r3Note").textContent = `Couldn't load rain: ${e.message}`; return; }
+        legend();
+      }
+      if (S.view3d) { R.f = 0; play(); }
+    }
+    function stop() { pause(); }
+    return {start, stop, play, pause, get playing() { return R.playing; }, reset() { R.key = null; }, legendHTML: () => $("#r3Ramp")?.innerHTML || "", R};
+  })();
 
   /* ── colors: USGS-style condition classes for water levels, magnitude classes for flow ── */
   const COND = [
@@ -802,7 +939,7 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
     const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (S.show.particles && S.show.flow && !S.rainFocus && view.ready && FLOW.items) {
+    if (!S.view3d && S.show.particles && S.show.flow && !S.rainFocus && view.ready && FLOW.items) {
       if (FLOW.dirty || !view.stationary) { project(); CANAL.dirty = true; }
       const t = reduce ? 0 : now / 1000 * S.speed;
       ctx.lineCap = "round"; ctx.lineJoin = "round";
@@ -869,7 +1006,13 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
     const Y = [255, 216, 74], O = [255, 140, 40], C = [25, 215, 235];
     const head = `<button class="lgHead" aria-expanded="${S.legendOpen}" aria-controls="lgBody">Legend <span>${S.legendOpen ? "Hide ▾" : "Show ▸"}</span></button>`;
     let body;
-    if (S.rainFocus) body = `<h5>Rain gauges, last 24 h</h5>` +
+    if (S.view3d) body = `<h5>3D rain</h5>` +
+      sym(svg(`<path d="M2 17 L10 9 L15 13 L22 3 L28 17Z" fill="url(#lgR)"/><defs><linearGradient id="lgR" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="rgb(30,110,200)"/><stop offset=".6" stop-color="rgb(250,220,60)"/><stop offset="1" stop-color="rgb(240,90,210)"/></linearGradient></defs>`),
+        "Raised surface", "Height and color = total rain since the start of the period. Taller and redder = more rain.") +
+      sym(svg(`<rect x="3" y="8" width="24" height="5" fill="rgb(18,30,60)" opacity=".5"/>`), "Dark flat areas", "No rain, or (gauge mode) too far from any gauge to say.") +
+      sym(svg(`<text x="4" y="14" font-size="11" fill="#fff" font-weight="700">3.1"</text>`), "Label", "The highest total on the map right now.") +
+      `<small style="color:var(--mute)">Drag to turn the view; scroll to zoom. Use the card on the right to play it or switch between radar and gauges.</small>`;
+    else if (S.rainFocus) body = `<h5>Rain gauges, last 24 h</h5>` +
       [[[140,185,250], "under ¼ in"], [[77,141,247], "¼–1 in"], [[44,96,222], "1–2 in"], [[26,58,170], "over 2 in"]].map(([c, t]) => sym(sq(c), t)).join("") +
       `<small style="color:var(--mute)">Bigger square = more rain.</small>`;
     else body =
@@ -1515,6 +1658,8 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
     if (id === "pRain") renderRain().catch(e => $("#pRain").innerHTML = `<p class="sub">Couldn't load rainfall: ${esc(e.message)}</p>`);
   }
   document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => tab(b.dataset.p));
+  $("#r3Play").onclick = () => rain3d.playing ? rain3d.pause() : rain3d.play();
+  $("#r3Src").onchange = () => { if ($("#r3Src").value === "radar" && S.range?.user) { S.range = null; PERIOD.key = null; } rain3d.reset(); rain3d.start(); };
   $("#v2d").onclick = () => switchView(false);
   $("#v3d").onclick = () => switchView(true);
   $("#now").onclick = () => { stopPlay(); if (S.range?.user) { S.range = null; PERIOD.key = null; } setWhen(Date.now()); };
@@ -1538,7 +1683,7 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
       await setWhen(nxt >= Date.now() - HOUR ? Date.now() : nxt, {keepPanel: true}); S.playing = setTimeout(step, R.step >= DAY ? 900 : 450); };
     S.playing = setTimeout(step, 10);
   }
-  $("#play").onclick = () => { if (S.playing) return stopPlay(); startPlay(false); };
+  $("#play").onclick = () => { if (S.view3d) return rain3d.playing ? rain3d.pause() : rain3d.play(); if (S.playing) return stopPlay(); startPlay(false); };
   const toggles = {lStage: "stage", lFlow: "flow", lRain: "rain", lLabels: "labels", lParticles: "particles", lCanalFlow: "canalFlow"};
   for (const [id, k] of Object.entries(toggles)) { $("#" + id).checked = S.show[k];
     $("#" + id).onchange = e => { S.show[k] = e.target.checked; if (k === "canalFlow") try { localStorage.setItem("sfwmdLite", e.target.checked ? "0" : "1"); } catch (_) {} drawPoints(); }; }
@@ -1580,7 +1725,7 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
     const a = new Date($("#pFrom").value).getTime(), b = new Date($("#pTo").value).getTime();
     if (isNaN(a) || isNaN(b) || b <= a) return notePeriod();
     stopPlay(); setRange(a, b, true); openPop(false); PERIOD.key = null;
-    tab("pBrief"); startPlay(true);
+    tab("pBrief"); if (S.view3d) { $("#r3Src").value = "gauges"; rain3d.reset(); rain3d.start(); } else startPlay(true);
   };
   $("#pClear").onclick = () => { stopPlay(); S.range = null; PERIOD.key = null; openPop(false); setWhen(Date.now()); };
   $("#play2").onclick = () => $("#play").click();
