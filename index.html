@@ -500,7 +500,8 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
     points.visible = labels.visible = !is3d; rainLayer.visible = is3d;
     $("#rain3dCard").hidden = !is3d; $("#scrub").style.visibility = is3d ? "hidden" : "";
     drawPoints(); FLOW.dirty = true;
-    if (is3d) rain3d.start(); else rain3d.stop();
+    if (is3d) { view.when(() => view.goTo({target: new Extent({xmin: RAIN_BOX[0], ymin: RAIN_BOX[1] - 0.25, xmax: RAIN_BOX[2], ymax: RAIN_BOX[3], spatialReference: {wkid: 4326}}), tilt: 55, heading: 0},
+        {animate: false}).catch(() => {})); rain3d.start(); } else rain3d.stop();
   }
 
   /* ───────────── 3D rain: a raised surface whose height and color show how much rain piled up ─────────────
