@@ -413,7 +413,7 @@ async function valuesAt(t, series) {
 /* ───────────── App state ───────────── */
 const S = {
   stations: [], bySite: new Map(), bySeries: new Map(), when: null, live: true, values: {}, values1y: {}, rain24: {},
-  selected: null, view3d: false, playing: null, show: {stage: true, flow: true, rain: true, labels: true, particles: true, canalFlow: true},
+  selected: null, view3d: false, playing: null, show: {stage: true, flow: true, rain: true, labels: true, particles: true, canalFlow: (() => { try { return localStorage.getItem("sfwmdLite") !== "1"; } catch (_) { return true; } })()},
   speed: 1, exag: 1, rainDaily: null, rainFocus: false, range: null
 };
 
@@ -452,6 +452,9 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
     let el = $("#mapTrouble");
     if (!on) { if (el) el.hidden = true; return; }
     console.warn("Map can't draw:", e);
+    // if the graphics card gave out, keep the moving canal dashes off from now on in this browser
+    S.show.canalFlow = false; const cb = $("#lCanalFlow"); if (cb) cb.checked = false;
+    try { localStorage.setItem("sfwmdLite", "1"); } catch (_) {}
     if (!el) { el = document.createElement("div"); el.id = "mapTrouble"; el.setAttribute("role", "alert");
       el.style.cssText = "position:absolute;inset:0;display:grid;place-items:center;z-index:5;padding:24px;text-align:center";
       $("#view").parentElement.appendChild(el); }
@@ -732,11 +735,26 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
       ctx.strokeStyle = `rgba(${rgb},0.16)`; ctx.lineWidth = 4; ctx.stroke(); }
     // moving dashes: at most 450 strokes a frame, biggest flows first
     const dash = vis.length > 450 ? vis.slice().sort((a, b) => b.q - a.q).slice(0, 450) : vis;
+    // Dash only the parts of each canal that are on screen: a dashed line is cut into every dash along its whole
+    // length, so a long canal running far off screen (zoomed in) would otherwise mean hundreds of thousands of dashes.
+    const M = 60, inBox = (p, q) => !(Math.max(p[0], q[0]) < -M || Math.min(p[0], q[0]) > w + M || Math.max(p[1], q[1]) < -M || Math.min(p[1], q[1]) > h + M);
+    let budget = 60000;                                            // px of dashed line per frame, at most
     for (const ch of dash) {
-      const mag = Math.log10(ch.q + 1), P = ch.pts;
-      ctx.beginPath(); ctx.moveTo(P[0][0], P[0][1]); for (let i = 1; i < P.length; i++) ctx.lineTo(P[i][0], P[i][1]);
-      ctx.setLineDash([6 + mag * 2, 12]); ctx.lineDashOffset = ch.d0 * CANAL.pxkm - ch.dir * t * (speed + mag * 8);
-      ctx.strokeStyle = `rgba(${flowColor(ch.q).join(",")},0.9)`; ctx.lineWidth = 1.5 + mag * 0.45; ctx.stroke();
+      const mag = Math.log10(ch.q + 1), P = ch.pts, dl = 6 + mag * 2, period = dl + 12;
+      ctx.setLineDash([dl, 12]); ctx.strokeStyle = `rgba(${flowColor(ch.q).join(",")},0.9)`; ctx.lineWidth = 1.5 + mag * 0.45;
+      const phase = ch.d0 * CANAL.pxkm - ch.dir * t * (speed + mag * 8);
+      let cum = 0, run = null, runStart = 0;
+      const flush = () => { if (!run) return; let len = 0; for (let i = 1; i < run.length; i++) len += Math.hypot(run[i][0] - run[i - 1][0], run[i][1] - run[i - 1][1]);
+        if (len <= budget) { budget -= len; ctx.beginPath(); ctx.moveTo(run[0][0], run[0][1]); for (let i = 1; i < run.length; i++) ctx.lineTo(run[i][0], run[i][1]);
+          ctx.lineDashOffset = (((phase + runStart) % period) + period) % period; ctx.stroke(); }
+        run = null; };
+      for (let i = 1; i < P.length; i++) {
+        const a = P[i - 1], b = P[i], seg = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        if (inBox(a, b)) { if (!run) { run = [a]; runStart = cum; } run.push(b); } else flush();
+        cum += seg;
+      }
+      flush();
+      if (budget <= 0) break;
     }
     ctx.setLineDash([]); ctx.lineDashOffset = 0;
   }
@@ -1486,7 +1504,8 @@ require(["esri/config", "esri/Map", "esri/views/MapView", "esri/views/SceneView"
   }
   $("#play").onclick = () => { if (S.playing) return stopPlay(); startPlay(false); };
   const toggles = {lStage: "stage", lFlow: "flow", lRain: "rain", lLabels: "labels", lParticles: "particles", lCanalFlow: "canalFlow"};
-  for (const [id, k] of Object.entries(toggles)) $("#" + id).onchange = e => { S.show[k] = e.target.checked; drawPoints(); };
+  for (const [id, k] of Object.entries(toggles)) { $("#" + id).checked = S.show[k];
+    $("#" + id).onchange = e => { S.show[k] = e.target.checked; if (k === "canalFlow") try { localStorage.setItem("sfwmdLite", e.target.checked ? "0" : "1"); } catch (_) {} drawPoints(); }; }
   $("#lCanals").onchange = e => canals.visible = e.target.checked;
   $("#speed").oninput = e => S.speed = +e.target.value;
   $("#exag").oninput = e => { S.exag = +e.target.value; if (S.view3d) drawPoints(); };
