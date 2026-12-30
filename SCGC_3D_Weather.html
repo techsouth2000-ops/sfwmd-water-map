@@ -26,6 +26,7 @@
   .ticks { display: flex; justify-content: space-between; font-size: 10px; color: #aaa; }
   #frameTime { font-size: 14px; font-weight: 600; margin-top: 8px; }
   #status { font-size: 11px; color: #aaa; margin-top: 2px; min-height: 14px; }
+  #missing { font-size: 11.5px; color: #f2b65a; margin-top: 4px; line-height: 1.35; }
   .water-toggle {
     width: 100%; margin-top: 8px; padding: 6px; border: 1px solid #555; background: #222;
     color: #ddd; border-radius: 5px; cursor: pointer; font-size: 12px;
@@ -98,6 +99,7 @@
   <div class="ticks"><span>Light</span><span>Moderate</span><span>Heavy</span><span>Severe</span></div>
   <div id="frameTime">Loading…</div>
   <div id="status"></div>
+  <div id="missing" hidden></div>
   <button id="waterBtn" class="water-toggle on">Standing water ≥ 1 in</button>
   <div id="waterStatus"></div>
   <button id="labelBtn" class="water-toggle on" aria-pressed="true">Field labels</button>
@@ -268,12 +270,33 @@ require([
           (e) => { $frame.textContent = "Sign-in failed"; setStatus(e.message); });
 
   async function start() {
+    const who = IdentityManager.findCredential(sharing)?.userId || "this login";
     const scene = new WebScene({ portalItem: { id: CONFIG.sceneItemId } });
+    setStatus("Opening the 3D scene\u2026");
+    try { await scene.load(); }
+    catch (e) {
+      console.error("Scene failed to load", e);
+      $frame.textContent = "Can't open the 3D scene";
+      setStatus(`Weather_Scene may not be shared with ${who}. Ask for it to be shared, then refresh. (${e.details?.httpStatus || e.message || e.name})`);
+      return;
+    }
+    setStatus("Loading the map. The first time can take a minute or two.");
     const view = new SceneView({
       container: "viewDiv", map: scene, qualityProfile: CONFIG.quality,
       ui: { components: ["zoom", "compass", "navigation-toggle"] }
     });
-    await view.when();
+    try { await view.when(); }
+    catch (e) {
+      console.error("3D view failed", e);
+      $frame.textContent = "3D won't start on this computer";
+      setStatus("The browser's graphics (WebGL2) may be turned off. Update Chrome or Edge, or turn on hardware acceleration in its settings.");
+      return;
+    }
+    // Name any scene layers this login can't open, so missing pieces are easy to explain
+    Promise.all(scene.allLayers.toArray().filter((l) => l.type !== "group").map((l) => l.load().then(() => null, () => l.title || "unnamed layer"))).then((bad) => {
+      const names = bad.filter(Boolean);
+      if (names.length) { const m = document.getElementById("missing"); m.textContent = `Could not open for ${who}: ${names.join(", ")}`; m.hidden = false; }
+    });
 
     // Hide any radar layer already saved in the scene; this page runs its own.
     scene.allLayers.forEach((l) => {
