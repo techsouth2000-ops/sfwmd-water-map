@@ -86,6 +86,25 @@
     #site { top: auto; bottom: 178px; right: 8px; left: 8px; width: auto; max-height: 45vh; overflow: auto; }
     #sliderDiv { left: 4px; right: 4px; bottom: 16px; }
   }
+  /* ---- Collapse buttons, and making room for map pop-ups ---- */
+  #radarHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  #panel #radarHead h1 { margin: 0; }
+  .fold { min-height: 30px; padding: 0 10px; border: 1px solid #555; border-radius: 5px; background: #222; color: #eee; font: inherit; font-size: 13px; cursor: pointer; }
+  #panel.mini > :not(#radarHead):not(#legend):not(#frameTime):not(#missing) { display: none; }
+  #panel.mini { width: 210px; }
+  #timeFold { position: absolute; z-index: 5; right: 12px; bottom: 114px; background: rgba(20, 22, 24, 0.88); }
+  #timeFold.off { bottom: 24px; }
+  #sliderDiv.off { display: none; }
+  #hideAll, #showAll, #popClose { display: none; }
+  #popClose, #showAll { position: absolute; z-index: 8; min-height: 48px; padding: 0 22px; border: 1px solid #3fa356; border-radius: 24px; background: #2b7a3d; color: #fff; font: inherit; font-size: 16px; font-weight: 600; cursor: pointer; box-shadow: 0 2px 10px rgba(0,0,0,.5); }
+  #popClose { left: 50%; transform: translateX(-50%); top: calc(12px + env(safe-area-inset-top)); }
+  .pop.small #popClose { display: block; }
+  .pop.small #panel, .pop.small #site, .pop.small #sliderDiv, .pop.small #timeFold, .pop.small #player { display: none !important; }
+  .phone #radarHead, .phone #timeFold { display: none; }
+  .phone #panel > #hideAll { order: -2; width: 44px; display: block; min-height: 44px; padding: 0; font-size: 17px; }
+  .phone.bare #panel, .phone.bare #site, .phone.bare #player { display: none !important; }
+  .phone.bare:not(.pop) #showAll { display: block; right: calc(12px + env(safe-area-inset-right)); bottom: calc(16px + env(safe-area-inset-bottom)); }
+
   /* ---- Phones: slim bar on top, weather sheet and play bar at the bottom ---- */
   #moreBtn, #player, #siteSum { display: none; }
   .phone { overscroll-behavior: none; }
@@ -96,12 +115,11 @@
     max-width: none; padding: 8px 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 14px;
   }
   .phone #panel > * { width: 100%; margin: 0; box-sizing: border-box; }
-  .phone #panel h1 { display: none; }
-  .phone #frameTime { order: -3; width: auto; flex: 1; font-size: 17px; }
+  .phone #frameTime { order: -3; width: auto; flex: 1; font-size: 15px; white-space: nowrap; }
   .phone #moreBtn { order: -2; width: auto; display: block; min-height: 44px; padding: 0 14px; border: 1px solid #555; border-radius: 6px; background: #222; color: #eee; font: inherit; }
   .phone #legend { order: -1; height: 6px; }
   .phone .ticks { order: -1; }
-  .phone #panel.ready:not(.open) > :not(#frameTime):not(#moreBtn):not(#legend):not(#missing) { display: none; }
+  .phone #panel.ready:not(.open) > :not(#frameTime):not(#moreBtn):not(#hideAll):not(#legend):not(#missing) { display: none; }
   .phone .modes button, .phone .water-toggle { min-height: 44px; font-size: 14px; }
   .phone .ticks, .phone #status, .phone #waterStatus, .phone #missing { font-size: 12.5px; }
   .phone .esri-ui .esri-ui-top-left { top: calc(84px + env(safe-area-inset-top)); left: auto; right: 0; }
@@ -145,7 +163,7 @@
 <body>
 <div id="viewDiv"></div>
 <div id="panel">
-  <h1>Radar</h1>
+  <div id="radarHead"><h1>Radar</h1><button id="radarFold" class="fold" aria-expanded="true">Hide</button></div>
   <div class="modes">
     <button data-mode="flat">Flat</button>
     <button data-mode="3d">3D storms</button>
@@ -155,6 +173,7 @@
   <div class="ticks"><span>Light</span><span>Moderate</span><span>Heavy</span><span>Severe</span></div>
   <div id="frameTime">Loading…</div>
   <button id="moreBtn" aria-expanded="false">Layers</button>
+  <button id="hideAll" class="fold" aria-label="Hide all panels">&#10005;</button>
   <div id="status"></div>
   <div id="missing" hidden></div>
   <button id="waterBtn" class="water-toggle on">Standing water ≥ 1 in</button>
@@ -173,6 +192,9 @@
   <div id="siteBody"></div>
 </div>
 <div id="sliderDiv"></div>
+<button id="timeFold" class="fold" aria-expanded="true">Hide time bar</button>
+<button id="showAll">Show panels</button>
+<button id="popClose">Close pop-up</button>
 <div id="player">
   <button id="playBtn" aria-label="Play">&#9654;</button>
   <div id="playWrap"><input id="playRange" type="range" min="0" max="1" step="1" value="0" aria-label="Radar time"><div id="playEnds"><span></span><span></span><span></span></div></div>
@@ -1850,8 +1872,10 @@ require([
     const siteDots = scene.allLayers.filter((l) => [CONFIG.sitesItemId, CONFIG.siteForecastItemId].includes(l.portalItem?.id));
     siteDots.forEach((l) => { l.popupEnabled = false; });
     view.on("click", async (ev) => {
-      const { results } = await view.hitTest(ev, { include: siteDots.toArray() }).catch(() => ({ results: [] }));
-      let g = results.find((x) => x.graphic?.geometry)?.graphic.geometry;
+      const { results } = await view.hitTest(ev).catch(() => ({ results: [] }));
+      let g = results.find((x) => x.graphic?.geometry && siteDots.includes(x.graphic.layer))?.graphic.geometry;
+      const other = results.some((x) => x.graphic?.layer?.geometryType === "point" && x.graphic.layer.popupEnabled && !siteDots.includes(x.graphic.layer));
+      if (other && !g) return;                            // a gauge was tapped: let its pop-up have the screen
       if (!g && PHONE) {                                  // fingers are bigger than dots: take the closest one nearby
         let best = 30;
         for (const s of (sitesNow.size ? sitesNow : sitesNext).values()) {
@@ -1859,7 +1883,11 @@ require([
           if (d < best) { best = d; g = { longitude: s.lon, latitude: s.lat }; }
         }
       }
-      if (!g) return;
+      if (!g) {                                           // tapping the open map puts the phone panels away
+        if (PHONE) { setSiteOpen(false); if (el("panel").classList.contains("open")) el("moreBtn").click(); }
+        return;
+      }
+      if (results.length) closePopup();
       const lon = g.longitude, lat = g.latitude, all = [...(sitesNow.size ? sitesNow : sitesNext).values()];
       if (!all.length) return;
       const hit = all.reduce((x, y) => Math.hypot(y.lon - lon, y.lat - lat) < Math.hypot(x.lon - lon, x.lat - lat) ? y : x);
@@ -1867,6 +1895,43 @@ require([
     });
     loadSites(); loadNws();
     setInterval(() => { loadSites(); loadNws(); }, CONFIG.refreshMinutes * 60e3);
+
+    // ---------- Collapse buttons ----------
+    const setRadarOpen = (open) => {
+      el("panel").classList.toggle("mini", !open);
+      el("radarFold").textContent = open ? "Hide" : "Show";
+      el("radarFold").setAttribute("aria-expanded", String(open));
+    };
+    el("radarFold").onclick = () => setRadarOpen(el("panel").classList.contains("mini"));
+    el("timeFold").onclick = () => {
+      const off = el("sliderDiv").classList.toggle("off");
+      el("timeFold").classList.toggle("off", off);
+      el("timeFold").textContent = off ? "Show time bar" : "Hide time bar";
+      el("timeFold").setAttribute("aria-expanded", String(!off));
+    };
+    el("hideAll").onclick = () => document.body.classList.add("bare");
+    el("showAll").onclick = () => document.body.classList.remove("bare");
+    if (!PHONE && window.innerHeight < 520) setRadarOpen(false);
+
+    // A map pop-up gets the screen to itself: on small screens the panels step aside and a big
+    // Close button shows; on larger ones the two side panels fold up and come back afterwards.
+    let wereOpen = null;
+    const closePopup = () => { if (view.closePopup) view.closePopup(); else view.popup?.close?.(); };
+    el("popClose").onclick = closePopup;
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePopup(); });
+    reactiveUtils.watch(() => !!view.popup?.visible, (open) => {
+      document.body.classList.toggle("pop", open);
+      document.body.classList.toggle("small", PHONE || view.width < 700 || view.height < 480);
+      if (PHONE) return;
+      if (open && !wereOpen) {
+        wereOpen = { radar: !el("panel").classList.contains("mini"), site: !$site.classList.contains("closed") };
+        setRadarOpen(false); setSiteOpen(false);
+      } else if (!open && wereOpen) {
+        if (wereOpen.radar) setRadarOpen(true);
+        if (wereOpen.site) setSiteOpen(true);
+        wereOpen = null;
+      }
+    });
 
     // ---------- Phone controls ----------
     if (PHONE) {
