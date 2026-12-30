@@ -1,0 +1,2037 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>SCGC 3D Weather</title>
+<link rel="stylesheet" href="https://js.arcgis.com/4.31/esri/themes/dark/main.css">
+<script src="https://js.arcgis.com/4.31/"></script>
+<style>
+  html, body, #viewDiv { margin: 0; padding: 0; height: 100%; width: 100%; background: #111; }
+  body { font-family: "Avenir Next", "Segoe UI", sans-serif; color: #eee; }
+  #panel {
+    position: absolute; top: 12px; left: 56px; z-index: 5; max-width: 300px;
+    background: rgba(20, 22, 24, 0.86); border-radius: 8px; padding: 10px 12px;
+    box-shadow: 0 2px 10px rgba(0,0,0,.4); font-size: 13px;
+  }
+  #panel h1 { font-size: 15px; margin: 0 0 8px; font-weight: 600; }
+  .modes { display: flex; gap: 4px; margin-bottom: 8px; }
+  .modes button {
+    flex: 1; padding: 6px 4px; border: 1px solid #555; background: #222; color: #ddd;
+    border-radius: 5px; cursor: pointer; font-size: 12px;
+  }
+  .modes button.on { background: #2b7a3d; border-color: #3fa356; color: #fff; }
+  #legend { display: flex; height: 10px; border-radius: 3px; overflow: hidden; margin: 2px 0; }
+  #legend span { flex: 1; }
+  .ticks { display: flex; justify-content: space-between; font-size: 10px; color: #aaa; }
+  #frameTime { font-size: 14px; font-weight: 600; margin-top: 8px; }
+  #status { font-size: 11px; color: #aaa; margin-top: 2px; min-height: 14px; }
+  .water-toggle {
+    width: 100%; margin-top: 8px; padding: 6px; border: 1px solid #555; background: #222;
+    color: #ddd; border-radius: 5px; cursor: pointer; font-size: 12px;
+  }
+  .water-toggle.on { background: #2f5d73; border-color: #4f8fae; color: #fff; }
+  #waterStatus { font-size: 11px; color: #aaa; margin-top: 3px; }
+  #site {
+    position: absolute; top: 12px; right: 12px; z-index: 5; width: 290px;
+    max-height: calc(100% - 150px); overflow: auto; box-sizing: border-box;
+    background: rgba(20, 22, 24, 0.88); border-radius: 8px; padding: 10px 12px;
+    box-shadow: 0 2px 10px rgba(0,0,0,.4); font-size: 13px;
+  }
+  #siteTop { display: flex; gap: 6px; }
+  #sitePick, #countyPick { flex: 1; min-width: 0; }
+  #sitePick[hidden], #countyPick[hidden] { display: none; }
+  #sitePick, #countyPick, #siteHide, #siteTabs button {
+    min-height: 32px; border: 1px solid #555; border-radius: 5px; background: #222; color: #eee; font: inherit; cursor: pointer;
+  }
+  #siteHide { padding: 0 10px; }
+  #siteTabs { display: flex; gap: 4px; margin: 8px 0; }
+  #siteTabs button { flex: 1; }
+  #siteTabs button[aria-selected="true"] { background: #2b7a3d; border-color: #3fa356; color: #fff; }
+  #site.closed #siteTabs, #site.closed #siteBody { display: none; }
+  #siteBody table { width: 100%; border-collapse: collapse; }
+  #siteBody td { padding: 3px 0; border-top: 1px solid #34393d; text-align: right; vertical-align: top; }
+  #siteBody td:first-child { text-align: left; }
+  #siteBody small, #siteBody p { color: #b4babd; font-size: 11.5px; }
+  #siteBody small { display: block; line-height: 1.2; }
+  #siteBody p { margin: 8px 0 0; line-height: 1.4; }
+  #siteBody .big { font-size: 22px; font-weight: 600; color: #fff; margin: 0 0 6px; }
+  #siteBody .wet { font-weight: 600; color: #7db8ea; }
+  #siteBody .warn { color: #f2b65a; }
+  #siteBody h3 { margin: 12px 0 4px; font-size: 13px; font-weight: 600; }
+  #siteBody h3:first-child { margin-top: 0; }
+  #siteBody .period { padding: 7px 0; border-top: 1px solid #34393d; line-height: 1.4; }
+  #siteBody .period:first-child { border-top: 0; padding-top: 0; }
+  #siteBody .period b { display: block; }
+  #siteBody .fire { font-size: 12px; }
+  #siteBody .fire th { padding: 3px 0 3px 6px; text-align: right; font-weight: 600; vertical-align: bottom; }
+  #siteBody .fire td { padding-left: 6px; }
+  #siteBody .fire td:first-child { padding-left: 0; color: #b4babd; }
+  #siteBody .poor { color: #ff8a80; font-weight: 700; }
+  #signIn {
+    position: absolute; inset: 0; z-index: 20; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 10px; background: #14181b; text-align: center; padding: 20px;
+  }
+  #signIn[hidden] { display: none; }
+  #signIn h2 { margin: 0; font-size: 20px; }
+  #signIn p { margin: 0; color: #b4babd; font-size: 13px; max-width: 340px; line-height: 1.45; }
+  #signIn button { min-height: 42px; padding: 0 26px; font: inherit; font-size: 15px; font-weight: 600; color: #fff; background: #2b7a3d; border: 1px solid #3fa356; border-radius: 6px; cursor: pointer; }
+  #signIn a { color: #7db8ea; font-size: 13px; }
+  #sliderDiv { position: absolute; left: 12px; right: 12px; bottom: 24px; z-index: 5; }
+  @media (max-width: 700px) {
+    #panel { left: 8px; right: 8px; top: 8px; max-width: none; padding: 8px 10px; }
+    #site { top: auto; bottom: 178px; right: 8px; left: 8px; width: auto; max-height: 45vh; overflow: auto; }
+    #sliderDiv { left: 4px; right: 4px; bottom: 16px; }
+  }
+</style>
+</head>
+<body>
+<div id="viewDiv"></div>
+<div id="panel">
+  <h1>Radar</h1>
+  <div class="modes">
+    <button data-mode="flat">Flat</button>
+    <button data-mode="3d">3D storms</button>
+    <button data-mode="both" class="on">Both</button>
+  </div>
+  <div id="legend"></div>
+  <div class="ticks"><span>Light</span><span>Moderate</span><span>Heavy</span><span>Severe</span></div>
+  <div id="frameTime">Loading…</div>
+  <div id="status"></div>
+  <button id="waterBtn" class="water-toggle on">Standing water ≥ 1 in</button>
+  <div id="waterStatus"></div>
+  <button id="labelBtn" class="water-toggle on" aria-pressed="true">Field labels</button>
+</div>
+<div id="site" style="display:none">
+  <div id="siteTop"><select id="sitePick" aria-label="Site"></select><select id="countyPick" aria-label="County" hidden></select><button id="siteHide">Hide</button></div>
+  <div id="siteTabs" role="tablist">
+    <button role="tab" data-tab="now" aria-selected="true">Now</button>
+    <button role="tab" data-tab="forecast" aria-selected="false">Forecast</button>
+    <button role="tab" data-tab="nws" aria-selected="false">NWS</button>
+    <button role="tab" data-tab="fire" aria-selected="false">Fire</button>
+  </div>
+  <div id="siteBody"></div>
+</div>
+<div id="sliderDiv"></div>
+<div id="signIn" hidden>
+  <h2>SCGC 3D Weather</h2>
+  <button id="signInBtn">Sign in</button>
+  <p id="signInMsg">Uses your regular SCGC Portal login.</p>
+  <a id="signInFull" target="_blank" rel="noopener">Open in its own tab</a>
+</div>
+
+<script>
+/* ============ SETTINGS: fill in the first three ============ */
+const CONFIG = {
+  portalUrl:   "https://arcgis.scgc.org/portal",   // your ArcGIS Enterprise portal URL
+  appId:       "sgF2gxNGP8EEu3LC",              // from registering this page in the portal
+  sceneItemId: "0adc8334348b4a04ac533205848e1ca4",  // Weather_Scene item id
+
+  radarUrl: "https://mapservices.weather.noaa.gov/eventdriven/rest/services/radar/radar_base_reflectivity_time/ImageServer",
+  hoursBack: 2,            // length of the loop
+  frameEveryMin: 6,        // use one radar frame per this many minutes (fewer = faster loading)
+
+  // ---- Future: HRRR forecast radar (simulated reflectivity, NOAA model via Iowa Env. Mesonet) ----
+  forecastHours: 6,        // how far ahead to show (max 18); 0 = past radar only
+  forecastStepMin: 15,     // forecast frame spacing (multiple of 15)
+  hrrrWmsUrl: "https://mesonet.agron.iastate.edu/cgi-bin/wms/hrrr/refd.cgi",
+  hrrrMetaUrl: "https://mesonet.agron.iastate.edu/data/gis/images/4326/hrrr/refd_1080.json",
+  tileUrl: "https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/",
+  backupRadarWmsUrl: "https://mesonet.agron.iastate.edu/cgi-bin/wms/nexrad/n0q-t.cgi",  // used if NOAA's radar stops updating
+  radarStaleMin: 30,       // switch to the backup when NOAA's newest frame is older than this
+
+  // ---- Weather at each SCGC site ----
+  sitesItemId: "fe7a02ffd02d42f09e291ea528e62572",         // scgc_sites_rainfall: rain, temperature and wind now
+  siteForecastItemId: "724df89dd22944e98f42ab278112d779",  // SCGC_Site_Forecast: next 7 days
+  startSite: "SCGC Yard",
+
+  // ---- National Weather Service daily forecast and fire weather (same table the dashboard uses) ----
+  nwsTableTitle: "NWS Forecast",   // found by this title in the portal
+  nwsItemId: "",                   // or paste the table's item id here to skip the search
+  startCounty: "Palm Beach",
+  poorDispersion: 20,              // dispersion index at or below this shows in red
+
+  refreshMinutes: 5,       // check NOAA for new frames this often
+  // Area turned into 3D storm columns (lon/lat). Default: Lake O + EAA + coasts.
+  stormExtent: { xmin: -82.5, ymin: 25.3, xmax: -79.3, ymax: 28.1 },
+  followView: true,        // move the 3D storm area to wherever you pan (clouds/rain anywhere)
+  gridCells: 160,          // columns across the storm area (~2 km cells). Higher = finer but slower.
+  minDbz: 10,              // ignore drizzle/clutter below this
+  metersPerDbz: 200,       // column height scale (50 dBZ ≈ 7 km tall)
+  columnOpacity: 0.6,
+  stormStyle: "volumetric", // "volumetric" = realistic 3D clouds, "clouds" = older cloud puffs, "smooth" = glowing surface, "blocks" = columns
+  cloudDetail: "auto",     // volumetric sharpness: "low", "medium", "high", or "auto" (low on phones)
+  cloudHeight: 1.0,        // stretch or flatten the volumetric clouds (1 = realistic height)
+  cloudOpacityBoth: 0.68,  // "Both" button: clouds are partly see-through so the radar colors show (1 = solid)
+  cloudOpacityFromAbove: 0.5, // same, when looking straight down
+  cloudThickness: 1.0,     // lower = more see-through clouds
+  cloudMinDbz: 10,         // lightest radar return that gets clouds overhead
+  cloudBaseM: 900,         // cloud base height (m); rain falls from here
+  cloudDeckTopM: 2500,     // how much higher the overcast top rises over the heaviest rain (m)
+  towerMinDbz: 30,
+  stormWidthCells: 2.3,      // storm tower radius in radar cells (~2 km each); larger = wider storms         // puffy cumulus towers only over storm cores at least this strong
+  maxRainStreaks: 40000,   // cap on falling-rain streaks (lower = faster)
+  quality: "medium",       // "low" | "medium" | "high" scene rendering quality
+  rowsVisibleCloserThan: 6000,  // cane rows only drawn closer than 1:6,000 (speed)
+  smoothHeightScale: 0.7,  // height of the smooth surface relative to the blocks
+  flatOpacity: 0.65,
+  autoWeather: true,       // full-screen rain only when the camera is low and under radar rain
+  screenRainBelowM: 3000,  // camera altitude below which full-screen rain can turn on
+  rainStreaks: true,       // animated falling rain drawn only where radar shows rain
+  rainStreakMinDbz: 10,    // lightest radar return that gets falling rain (10 = light rain)
+  lightRainDbz: 10,        // full-screen rain turns on at or above this when the camera is low
+  flatRadarHideCloserThan: 20000,  // hide the flat radar when zoomed in closer than 1:20,000
+  rainDepthTest: true,     // set false if the rain streaks don't show up at all
+
+  // ---- Standing water from today's gauge rainfall ----
+  gaugeItemIds: ["fe7a02ffd02d42f09e291ea528e62572",   // scgc_sites_rainfall
+                 "4f6a45558f0f41ea9f3ae46a885ab52a"],  // SFWMD Rain Gauges
+  // Rain fields for each gauge (any capitalization). The first set a gauge layer
+  // has is used; fields in a set are added together.
+  rainFieldSets: [
+    ["rain_48hr_in"],                      // rolling 48 hours
+    ["rain_today_in", "rain_prevday_in"]   // fallback: today + previous day
+  ],
+  rainWindowLabel: "last 48 hrs",
+  waterInches: 1.0,        // show water on fields at or above this
+  deepWaterInches: 2.0,    // darker, rippled water at or above this
+  gaugeRadiusKm: 12,       // only use gauges within this distance of a field
+  fieldsItemId: "23f9a93123a44925a34e2ef0c2be2d3f",  // SDE_Fields2627 (blank = auto-find in scene)
+  fieldLabelField: "FIELD_NAME",       // which field attribute to show as the label
+  fieldLabelHeightM: 12,               // labels float this high, so tall cane doesn't hide them
+  fieldLabelsFollowCloserThan: 12000,  // closer than this, labels move to the part of each field you can see
+  fieldLabelsCloserThan: 60000,        // labels show when zoomed in closer than 1:60,000
+  hideRowsInWater: false,  // true = hide cane rows on flooded fields (open water instead)
+  waterDepthM: 0.5,        // water surface height above ground, 1–2 in fields (exaggerated so it shows)
+  deepWaterDepthM: 1.0,    // water surface height, 2+ in fields
+  playRateMs: 700
+};
+/* =========================================================== */
+
+// Exact National Weather Service radar colors, 0 to 75 dBZ in half steps. Both the live
+// radar and the forecast use them, so rain intensity can be read straight from the color.
+const RADAR_HEX = "949bb59098b48c95b38892b2808cb07c89af7886ae7483ac7080ab6c7daa6779a96376a85f73a75b70a6576da44f67a24b64a14761a0435e9f415b9e4361a24568a6486faa4a76ae4d7db24f84b6518bbb5699c3599fc75ba6cb5eadcf60b4d462bbd865c2dc67c9e06ad0e46fd6e868d6d759d6b352d6a24bd69043d67e3cd66d35d65b11d51811d11710cd1710c81610c4160fbc150fb7140eb3140eaf130eab130da6120da2120d9e110c99110c95100c91100b880f0b840e0a800e0a7c0d0a770d09730c096f0c096b0b08660b08620a095e09327308467d085b88076f9207849d0698a806adb205c1bd05d6c704ead204ffe200ffd800ffd300ffce00ffc900ffc400ffc000ffbb00ffb600ffb100ffac00ffa700ffa200ff9900ff9400ff8f00ff8a00ff8500ff8000ff0000f80000f10000ea0000e30000d50000cd0000c60000bf0000b80000b10000aa0000a300009b00009400008d00007f0000780000710000fffffffff5ffffeaffffdfffffd4ffffc9ffffbeffffb3ffff9dffff92ffff75fffc6bfdf960faf656f7f34bf4f040f1ed36efea2bece720e9e10be3b200ffac00fca400f79b00f49300ef8800ea8300e87900e27200dd6900db05ecf005ebf0";
+const RADAR = Array.from({ length: RADAR_HEX.length / 6 }, (_, i) =>
+  [0, 2, 4].map((k) => parseInt(RADAR_HEX.substr(i * 6 + k, 2), 16)));
+const PALETTE = Array.from({ length: 14 }, (_, i) => [5 + i * 5, RADAR[(5 + i * 5) * 2]]);
+
+require([
+  "esri/config", "esri/identity/OAuthInfo", "esri/portal/Portal", "esri/identity/IdentityManager",
+  "esri/WebScene", "esri/views/SceneView", "esri/layers/ImageryLayer",
+  "esri/layers/GraphicsLayer", "esri/Graphic", "esri/widgets/TimeSlider",
+  "esri/request", "esri/core/reactiveUtils",
+  "esri/views/3d/environment/SunnyWeather", "esri/views/3d/environment/CloudyWeather",
+  "esri/views/3d/environment/RainyWeather",
+  "esri/geometry/Mesh", "esri/geometry/support/MeshComponent", "esri/geometry/support/MeshMaterial",
+  "esri/layers/FeatureLayer",
+  "esri/views/3d/webgl/RenderNode", "esri/views/3d/webgl", "esri/layers/BaseTileLayer"
+], (esriConfig, OAuthInfo, Portal, IdentityManager, WebScene, SceneView, ImageryLayer,
+    GraphicsLayer, Graphic, TimeSlider, esriRequest, reactiveUtils,
+    SunnyWeather, CloudyWeather, RainyWeather,
+    Mesh, MeshComponent, MeshMaterial, FeatureLayer, RenderNode, webgl, BaseTileLayer) => {
+
+  const $status = document.getElementById("status");
+  const $frame = document.getElementById("frameTime");
+  const setStatus = (t) => { $status.textContent = t || ""; };
+
+  // Legend
+  document.getElementById("legend").innerHTML = PALETTE
+    .filter(([d]) => d >= 10 && d <= 60)
+    .map(([, c]) => `<span style="background:rgb(${c})"></span>`).join("");
+
+  // ---------- Sign in through the portal (works with SSO) ----------
+  // Inside a dashboard or Experience Builder the login page can't load in the frame,
+  // so a button opens it in a small window (oauth-callback.html must sit next to this file).
+  const EMBEDDED = window.self !== window.top;
+  function signInWithButton(server) {
+    const box = document.getElementById("signIn"), btn = document.getElementById("signInBtn"), msg = document.getElementById("signInMsg");
+    document.getElementById("signInFull").href = location.href;
+    box.hidden = false;
+    return new Promise((done) => {
+      btn.onclick = () => {
+        msg.textContent = "Finish signing in in the small window.";
+        IdentityManager.getCredential(server, { oAuthPopupConfirmation: false }).then(
+          (c) => { box.hidden = true; done(c); },
+          () => { msg.textContent = "Sign-in didn't finish. Allow pop-ups for this page and try again, or open it in its own tab."; });
+      };
+    });
+  }
+  esriConfig.portalUrl = CONFIG.portalUrl;
+  IdentityManager.registerOAuthInfos([new OAuthInfo({
+    appId: CONFIG.appId, portalUrl: CONFIG.portalUrl,
+    popup: EMBEDDED, popupCallbackUrl: new URL("oauth-callback.html", location.href).href, flowType: "authorization-code"
+  })]);
+  const sharing = CONFIG.portalUrl + "/sharing";
+  IdentityManager.checkSignInStatus(sharing)
+    .catch(() => EMBEDDED ? signInWithButton(sharing) : IdentityManager.getCredential(sharing))
+    .then(() => start().catch((e) => { console.error(e); $frame.textContent = "The page could not finish loading"; setStatus((e.message || e) + ". Try refreshing."); }),
+          (e) => { $frame.textContent = "Sign-in failed"; setStatus(e.message); });
+
+  async function start() {
+    const scene = new WebScene({ portalItem: { id: CONFIG.sceneItemId } });
+    const view = new SceneView({
+      container: "viewDiv", map: scene, qualityProfile: CONFIG.quality,
+      ui: { components: ["zoom", "compass", "navigation-toggle"] }
+    });
+    await view.when();
+
+    // Hide any radar layer already saved in the scene; this page runs its own.
+    scene.allLayers.forEach((l) => {
+      if (l.url && /radar_base_reflectivity/i.test(l.url)) l.visible = false;
+    });
+
+    // Rain intensity (dBZ) for a radar color: exact match first, then the closest color.
+    const dbzByColor = new Map();
+    for (let i = RADAR.length - 1; i >= 0; i--) dbzByColor.set(RADAR[i].join(), i / 2);
+    function colorToDbz(r, g, b) {
+      const key = r + "," + g + "," + b;
+      if (dbzByColor.has(key)) return dbzByColor.get(key);
+      let best = 0, bestD = 1e9;
+      RADAR.forEach((c, i) => {
+        const d = (r - c[0]) ** 2 + (g - c[1]) ** 2 + (b - c[2]) ** 2;
+        if (d < bestD) { bestD = d; best = i / 2; }
+      });
+      const v = bestD < 1500 ? best : null;
+      dbzByColor.set(key, v);
+      return v;
+    }
+
+    // ---------- Radar layers ----------
+    const flat = new ImageryLayer({
+      url: CONFIG.radarUrl, title: "Radar (flat)", opacity: CONFIG.flatOpacity,
+      useViewTime: false, format: "png32",
+      maxScale: CONFIG.flatRadarHideCloserThan   // up close, the falling rain replaces the painted radar
+    });
+    const storms = new GraphicsLayer({
+      title: "Radar (3D storms)", elevationInfo: { mode: "relative-to-ground" }
+    });
+    scene.addMany([flat, storms]);
+    // If NOAA's radar server is down, carry on with the backup radar instead of stopping.
+    const noaaReady = await flat.load().then(() => true, (e) => { console.warn("NOAA radar layer unavailable, using backup", e); return false; });
+
+    // Flat radar from Iowa State map tiles: the forecast (HRRR), or backup live radar.
+    // Each picture is requested by its exact model run, so an old forecast is never shown.
+    const MAX_TILE_LEVEL = 9;
+    const FlatTiles = BaseTileLayer.createSubclass({
+      properties: { frame: null },
+      async fetchTile(level, row, col, options) {
+        const cv = document.createElement("canvas");
+        cv.width = cv.height = 256;
+        if (!this.frame || level < 4) return cv;
+        const up = Math.max(0, level - MAX_TILE_LEVEL), n = 2 ** up;    // zoomed in: enlarge a piece of a coarser tile
+        const { data } = await esriRequest(
+          `${CONFIG.tileUrl}${this.frame}/${level - up}/${col >> up}/${row >> up}.png`,
+          { responseType: "image", signal: options?.signal });
+        const c = cv.getContext("2d", { willReadFrequently: true });
+        c.imageSmoothingEnabled = false;
+        c.drawImage(data, (col % n) * 256 / n, (row % n) * 256 / n, 256 / n, 256 / n, 0, 0, 256, 256);
+        const img = c.getImageData(0, 0, 256, 256), px = img.data;
+        for (let i = 0; i < px.length; i += 4) {
+          if (px[i + 3] && (colorToDbz(px[i], px[i + 1], px[i + 2]) ?? 0) < CONFIG.minDbz) px[i + 3] = 0;   // drop gray clutter
+        }
+        c.putImageData(img, 0, 0);
+        return cv;
+      }
+    });
+    const tiles = new FlatTiles({
+      title: "Radar (flat, forecast)", opacity: CONFIG.flatOpacity, visible: false,
+      maxScale: CONFIG.flatRadarHideCloserThan,
+      copyright: "NOAA/NCEP HRRR, tiles by Iowa Environmental Mesonet, Iowa State University"
+    });
+    scene.add(tiles);
+    const pad = (n, w = 2) => String(n).padStart(w, "0");
+    const utcStamp = (ms) => { const d = new Date(ms);
+      return d.getUTCFullYear() + pad(d.getUTCMonth() + 1) + pad(d.getUTCDate()) + pad(d.getUTCHours()) + pad(d.getUTCMinutes()); };
+    function setTileFrame(name) {
+      if (tiles.frame === name) return;
+      tiles.frame = name;
+      tiles.refresh();
+    }
+    let useBackup = false;         // true while NOAA's radar service is behind
+    let volumetric = CONFIG.stormStyle === "volumetric", cloudMode = true;
+    let flatMode = true;           // false when "3D storms" only
+    let shownIsForecast = false;
+    function updateFlat() {
+      const viaTiles = shownIsForecast || useBackup;
+      const blocks = flatMode && !(volumetric && cloudMode);   // with 3D clouds on, the colors are drawn with the clouds
+      flat.visible = blocks && !viaTiles;
+      tiles.visible = blocks && viaTiles;
+    }
+
+    // ---------- Frame times: past radar from NOAA + future from HRRR ----------
+    let frames = [];          // epoch ms, ascending (past + forecast)
+    let latestObs = null;     // newest real radar frame = "now"
+    const fcst = new Map();   // forecast frame time -> forecast minute
+    let hrrrInit = null;      // model run time (ms)
+    const cache = new Map();  // frame time -> {graphics, maxStats}
+
+    async function loadForecastTimes(after) {
+      fcst.clear();
+      if (!(CONFIG.forecastHours > 0)) return [];
+      try {
+        const meta = await esriRequest(CONFIG.hrrrMetaUrl, { responseType: "json", query: { _: Date.now() } });
+        const init = Date.parse(meta.data.model_init_utc);
+        if (!isFinite(init)) throw new Error("no model_init_utc");
+        if (hrrrInit !== init) {                       // new model run: drop old forecast frames
+          for (const k of [...cache.keys()]) if (k > after) cache.delete(k);
+          hrrrInit = init;
+        }
+        const step = Math.max(15, Math.round(CONFIG.forecastStepMin / 15) * 15);
+        const until = after + Math.min(18, CONFIG.forecastHours) * 3600e3;
+        const out = [];
+        for (let m = 0; m <= 1080; m += step) {
+          const vt = init + m * 60e3;
+          if (vt > after + 5 * 60e3 && vt <= until) { fcst.set(vt, m); out.push(vt); }
+        }
+        return out;
+      } catch (e) {
+        console.warn("HRRR forecast unavailable", e);
+        setStatus("Forecast unavailable — showing past radar only");
+        return [];
+      }
+    }
+
+    async function loadFrameTimes() {
+      const t = await loadNoaaTimes().catch((e) => { console.warn("NOAA radar times failed", e); return []; });
+      const behind = !t.length || Date.now() - t[t.length - 1] > CONFIG.radarStaleMin * 60e3;
+      if (behind !== useBackup) {
+        for (const k of [...cache.keys()]) if (!fcst.has(k)) cache.delete(k);
+        useBackup = behind;
+      }
+      if (!behind) return t;
+      const meta = await esriRequest(CONFIG.hrrrMetaUrl.replace("hrrr/refd_1080", "USCOMP/n0q_0"),
+        { responseType: "json", query: { _: Date.now() } });
+      const last = Math.floor(Date.parse(meta.data.meta.valid) / 300e3) * 300e3, out = [];
+      const step = Math.max(5, Math.ceil(CONFIG.frameEveryMin / 5) * 5) * 60e3;
+      for (let x = last; x >= last - CONFIG.hoursBack * 3600e3; x -= step) out.unshift(x);
+      return out;
+    }
+
+    async function loadNoaaTimes() {
+      if (!noaaReady) return [];
+      const field = flat.timeInfo && flat.timeInfo.startField;
+      const cutoff = Date.now() - CONFIG.hoursBack * 3600e3;
+      let t = [];
+      try {
+        const res = await flat.queryRasters({
+          where: "1=1", outFields: [field], orderByFields: [field + " DESC"],
+          returnGeometry: false, num: 200
+        });
+        t = res.features.map((f) => new Date(f.attributes[field]).getTime());
+      } catch (e) {
+        console.warn("NOAA frame query failed", e);
+      }
+      t = [...new Set(t.filter((x) => x >= cutoff && x <= Date.now() + 60e3))].sort((a, b) => b - a);
+      // thin to one frame per frameEveryMin, always keeping the newest
+      const kept = [];
+      for (const x of t) {
+        if (!kept.length || kept[kept.length - 1] - x >= CONFIG.frameEveryMin * 60e3 - 30e3) kept.push(x);
+      }
+      return kept.reverse();
+    }
+
+    // ---------- Turn one radar frame into 3D columns ----------
+    const ext = { ...CONFIG.stormExtent };   // moves with the view (see followView)
+    let extGen = 0;                           // bumps when the 3D storm area moves
+    const W = CONFIG.gridCells;
+    const midLat = (ext.ymin + ext.ymax) / 2;
+    const dx = (ext.xmax - ext.xmin) / W;
+    const H = Math.round((ext.ymax - ext.ymin) / (dx * Math.cos(midLat * Math.PI / 180)));
+    const dy = (ext.ymax - ext.ymin) / H;
+    const canvas = document.createElement("canvas");
+    canvas.width = W; canvas.height = H;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+
+    const symbolFor = {};
+    PALETTE.forEach(([dbz, c]) => {
+      symbolFor[dbz] = {
+        type: "polygon-3d",
+        symbolLayers: [{
+          type: "extrude",
+          size: Math.max(300, (dbz - CONFIG.minDbz + 3) * CONFIG.metersPerDbz),
+          material: { color: [...c, CONFIG.columnOpacity] },
+          edges: null
+        }]
+      };
+    });
+
+    const colorTally = new Map();   // for tuning: see logColors() in the console
+    window.logColors = () => console.table([...colorTally.entries()]
+      .sort((a, b) => b[1] - a[1]).slice(0, 40)
+      .map(([k, n]) => ({ rgb: k, pixels: n, dBZ: colorToDbz(...k.split(",").map(Number)) })));
+
+    async function buildFrame(t) {
+      if (cache.has(t)) return cache.get(t);
+      const gen = extGen;
+      const bbox = `${ext.xmin},${ext.ymin},${ext.xmax},${ext.ymax}`;
+      const res = fcst.has(t)
+        ? await esriRequest(CONFIG.hrrrWmsUrl, {            // forecast frame (HRRR)
+            responseType: "image",
+            query: {
+              service: "WMS", version: "1.1.1", request: "GetMap",
+              layers: "refd_" + String(fcst.get(t)).padStart(4, "0"), styles: "",
+              srs: "EPSG:4326", bbox, width: W, height: H,
+              format: "image/png", transparent: "true", run: hrrrInit
+            }
+          })
+        : useBackup
+        ? await esriRequest(CONFIG.backupRadarWmsUrl, {     // past radar frame (backup)
+            responseType: "image",
+            query: {
+              service: "WMS", version: "1.1.1", request: "GetMap", layers: "nexrad-n0q-wmst", styles: "",
+              srs: "EPSG:4326", bbox, width: W, height: H, format: "image/png", transparent: "true",
+              time: new Date(t).toISOString().slice(0, 16) + ":00Z"
+            }
+          })
+        : await esriRequest(CONFIG.radarUrl + "/exportImage", {   // past radar frame (NOAA)
+            responseType: "image",
+            query: {
+              bbox, bboxSR: 4326, imageSR: 4326, size: `${W},${H}`,
+              format: "png32", f: "image",
+              time: `${t - 240e3},${t + 60e3}`,
+              interpolation: "RSP_NearestNeighbor"
+            }
+          });
+      if (gen !== extGen) throw new Error("stale");   // storm area moved while loading
+      ctx.clearRect(0, 0, W, H);
+      ctx.drawImage(res.data, 0, 0, W, H);
+      const px = ctx.getImageData(0, 0, W, H).data;
+      const graphics = [];
+      const grid = new Uint8Array(W * H);   // dBZ per cell (0 = none) for weather lookup
+      let heavy = 0, moderate = 0;
+      for (let row = 0; row < H; row++) {
+        for (let col = 0; col < W; col++) {
+          const i = (row * W + col) * 4;
+          if (px[i + 3] < 60) continue;    // NOAA draws light rain partly transparent
+          const key = px[i] + "," + px[i + 1] + "," + px[i + 2];
+          colorTally.set(key, (colorTally.get(key) || 0) + 1);
+          const dbz = colorToDbz(px[i], px[i + 1], px[i + 2]);
+          if (dbz === null || dbz < CONFIG.minDbz) continue;
+          grid[row * W + col] = dbz;
+          if (dbz >= 35) heavy++; else if (dbz >= 20) moderate++;
+          if (CONFIG.stormStyle !== "blocks") continue;
+          const x0 = ext.xmin + col * dx, y1 = ext.ymax - row * dy;
+          graphics.push(new Graphic({
+            geometry: {
+              type: "polygon", spatialReference: { wkid: 4326 },
+              rings: [[[x0, y1], [x0 + dx, y1], [x0 + dx, y1 - dy], [x0, y1 - dy], [x0, y1]]]
+            },
+            symbol: symbolFor[Math.max(5, Math.min(70, Math.round(dbz / 5) * 5))],
+            attributes: { dBZ: dbz }
+          }));
+        }
+      }
+      if (CONFIG.stormStyle === "smooth") {
+        try {
+          const g = buildSmoothSurface(grid);
+          if (g) graphics.push(g);
+        } catch (e) {
+          console.error("Smooth storms failed; switch stormStyle to 'blocks'", e);
+          setStatus("Smooth storm surface failed — see console");
+        }
+      }
+      const out = { graphics, grid, heavy, moderate };
+      cache.set(t, out);
+      return out;
+    }
+
+    // ---------- Smooth storm surface (one mesh per frame) ----------
+    function lerpColor(d) {
+      if (d <= PALETTE[0][0]) return PALETTE[0][1];
+      for (let k = 1; k < PALETTE.length; k++) {
+        const [d1, c1] = PALETTE[k];
+        if (d <= d1) {
+          const [d0, c0] = PALETTE[k - 1], t = (d - d0) / (d1 - d0);
+          return c0.map((v, j) => Math.round(v + (c1[j] - v) * t));
+        }
+      }
+      return PALETTE[PALETTE.length - 1][1];
+    }
+    function blur(src) {
+      const out = new Float32Array(W * H);
+      for (let r = 0; r < H; r++) for (let c = 0; c < W; c++) {
+        let s = 0, n = 0;
+        for (let rr = r - 1; rr <= r + 1; rr++) for (let cc = c - 1; cc <= c + 1; cc++) {
+          if (rr >= 0 && rr < H && cc >= 0 && cc < W) { s += src[rr * W + cc]; n++; }
+        }
+        out[r * W + c] = s / n;
+      }
+      return out;
+    }
+    function buildSmoothSurface(grid) {
+      const v = blur(blur(Float32Array.from(grid)));
+      const lo = CONFIG.minDbz;
+      const pos = new Float64Array(W * H * 3), col = new Uint8Array(W * H * 4);
+      for (let r = 0; r < H; r++) for (let c = 0; c < W; c++) {
+        const i = r * W + c, d = v[i], on = d >= lo - 3;
+        pos[i * 3]     = ext.xmin + (c + 0.5) * dx;
+        pos[i * 3 + 1] = ext.ymax - (r + 0.5) * dy;
+        pos[i * 3 + 2] = on ? Math.max(0, d - lo + 3) * CONFIG.metersPerDbz * CONFIG.smoothHeightScale : 0;
+        const cc = lerpColor(Math.max(d, lo + 5));
+        col[i * 4] = cc[0]; col[i * 4 + 1] = cc[1]; col[i * 4 + 2] = cc[2];
+        col[i * 4 + 3] = on ? Math.round(255 * Math.min(0.85, 0.35 + (d - lo) / 55)) : 0;
+      }
+      const faces = [];
+      for (let r = 0; r < H - 1; r++) for (let c = 0; c < W - 1; c++) {
+        const a = r * W + c, b = a + 1, e = a + W, f = e + 1;
+        if (Math.max(v[a], v[b], v[e], v[f]) >= lo) faces.push(a, e, b, b, e, f);
+      }
+      if (!faces.length) return null;
+      const mesh = new Mesh({
+        spatialReference: { wkid: 4326 },
+        vertexAttributes: { position: pos, color: col },
+        components: [new MeshComponent({
+          faces: new Uint32Array(faces), shading: "smooth",
+          material: new MeshMaterial({ color: [255, 255, 255, 1], alphaMode: "blend", doubleSided: true })
+        })]
+      });
+      return new Graphic({ geometry: mesh, symbol: { type: "mesh-3d", symbolLayers: [{ type: "fill" }] } });
+    }
+
+    // ---------- Clouds + falling rain, only where radar shows rain (custom WebGL) ----------
+    // Cell positions are converted to 3D once at startup; each radar frame only
+    // does simple math, so playback stays smooth.
+    const RAIN_VS = `#version 300 es
+      in vec3 a_base; in vec3 a_top; in vec3 a_misc; in float a_end;
+      uniform mat4 u_mvp; uniform float u_time; uniform vec3 u_eye;
+      out float v_end; out float v_far;
+      void main() {
+        float f = fract(a_misc.x - u_time * a_misc.y);
+        float g = clamp(f + a_end * a_misc.z, 0.0, 1.0);
+        v_end = a_end;
+        vec3 q = mix(a_base, a_top, g);
+        v_far = 1.0 - smoothstep(9000.0, 38000.0, distance(q, u_eye));   // too far away to see single drops
+        gl_Position = u_mvp * vec4(q, 1.0);
+      }`;
+    const RAIN_FS = `#version 300 es
+      precision mediump float;
+      in float v_end; in float v_far; uniform vec4 u_color; out vec4 o;
+      void main() { float a = u_color.a * (0.35 + 0.65 * v_end) * v_far; if (a < 0.01) discard; o = vec4(u_color.rgb * a, a); }`;
+
+    // Cloud billboards stay upright (flat bottoms, vertical towers) and only tip
+    // toward the camera when you look nearly straight down.
+    const CLOUD_VS = `#version 300 es
+      in vec3 a_center; in vec4 a_par;            // size (m), shade, seed, alpha
+      in vec3 a_tint;                             // color cast by storm type
+      in vec4 a_ext;                              // xyz = local "up" at this spot, w = height/width
+      uniform mat4 u_mvp; uniform vec3 u_eye; uniform vec3 u_camUp;
+      out vec2 v_uv; out float v_shade; out float v_seed; out float v_alpha; out vec3 v_tint;
+      const vec2 C[6] = vec2[6](vec2(-1,-1), vec2(1,-1), vec2(1,1), vec2(-1,-1), vec2(1,1), vec2(-1,1));
+      void main() {
+        vec2 c = C[gl_VertexID];
+        vec3 wu = normalize(a_ext.xyz);
+        vec3 toCam = normalize(u_eye - a_center);
+        float down = abs(dot(toCam, wu));
+        vec3 upv = normalize(mix(wu, u_camUp, smoothstep(0.75, 0.97, down)));
+        vec3 rt = normalize(cross(upv, toCam));
+        float s = a_par.x * 0.5;
+        vec3 p = a_center + rt * (c.x * s) + upv * (c.y * s * a_ext.w);
+        v_uv = c * 0.5 + 0.5; v_shade = a_par.y; v_seed = a_par.z; v_alpha = a_par.w; v_tint = a_tint;
+        gl_Position = u_mvp * vec4(p, 1.0);
+      }`;
+    const CLOUD_FS = `#version 300 es
+      precision mediump float;
+      in vec2 v_uv; in float v_shade; in float v_seed; in float v_alpha; in vec3 v_tint;
+      uniform sampler2D u_tex; uniform vec3 u_light;
+      out vec4 o;
+      void main() {
+        // pick one of 4 cloud shapes, sometimes mirrored
+        float tile = floor(v_seed * 3.999);
+        vec2 off = vec2(mod(tile, 2.0), floor(tile / 2.0)) * 0.5;
+        float u = fract(v_seed * 7.13) > 0.5 ? 1.0 - v_uv.x : v_uv.x;
+        vec2 q = vec2(u, 1.0 - v_uv.y) * 0.96 + 0.02;
+        vec4 t = texture(u_tex, off + q * 0.5);
+        float alpha = t.a * v_alpha;
+        if (alpha < 0.01) discard;
+        // r = baked sunlight: bright billowy tops, shaded undersides and creases
+        vec3 col = clamp(u_light * v_tint * v_shade * (0.42 + 0.78 * t.r), 0.0, 1.0);
+        o = vec4(col * alpha, alpha);
+      }`;
+
+    // Four cumulus shapes (2x2 atlas), made in code: lumpy cauliflower tops,
+    // flat bases, sunlit tops and shaded bottoms. No image files needed.
+    function makeCloudAtlas() {
+      const T = 128, cv = document.createElement("canvas");
+      cv.width = cv.height = T * 2;
+      const c2 = cv.getContext("2d");
+      const img = c2.createImageData(T * 2, T * 2);
+      const N = 64, rnd = new Float32Array(N * N).map(() => Math.random());
+      const noise = (x, y) => {
+        const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+        const s = (v) => v * v * (3 - 2 * v);
+        const r = (i, j) => rnd[((j % N + N) % N) * N + ((i % N + N) % N)];
+        const a = r(xi, yi), b = r(xi + 1, yi), c = r(xi, yi + 1), d = r(xi + 1, yi + 1);
+        return a + (b - a) * s(xf) + (c - a) * s(yf) + (a - b - c + d) * s(xf) * s(yf);
+      };
+      const fbm = (x, y) => { let n = 0, a = 0.5, f = 1; for (let o = 0; o < 4; o++) { n += a * noise(x * f, y * f); a *= 0.5; f *= 2; } return n; };
+      const sstep = (e0, e1, x) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
+      const BASE = 0.8;                                  // flat cloud base (fraction down the tile)
+      for (let v = 0; v < 4; v++) {
+        const blobs = [{ cx: 0.5, cy: 0.56, r: 0.26 }];
+        const nb = 6 + v * 2;
+        for (let k = 0; k < nb; k++) {
+          const r = 0.09 + Math.random() * 0.13;
+          blobs.push({ cx: 0.18 + Math.random() * 0.64, cy: Math.max(r + 0.04, 0.3 + Math.random() * 0.42), r });
+        }
+        const ox = (v % 2) * T, oy = Math.floor(v / 2) * T;
+        for (let y = 0; y < T; y++) for (let x = 0; x < T; x++) {
+          const u = x / T, w = y / T;
+          // blend the lumps smoothly so there are no seams between them
+          let dens = -1, lsum = 0, wsum = 0;
+          for (const b of blobs) {
+            const val = 1 - Math.hypot(u - b.cx, w - b.cy) / b.r;
+            dens = Math.max(dens, val);
+            const wt = Math.exp(val * 7);
+            lsum += wt * (b.cy - w) / b.r;                            // +1 at a lump's top, -1 underneath
+            wsum += wt;
+          }
+          const lit = lsum / wsum;
+          const n = fbm(u * 7 + v * 13, w * 7 + v * 5);
+          const fine = fbm(u * 22 + v * 3, w * 22);
+          dens += (n - 0.5) * 0.32 + (fine - 0.5) * 0.12;
+          if (w > BASE) dens -= (w - BASE) * 9;                       // flat bottom
+          dens *= sstep(0, 0.06, Math.min(u, 1 - u, w, 1 - w));
+          const a = sstep(0.0, 0.16, dens);
+          let br = 0.5 + 0.3 * Math.max(-1, Math.min(1, lit)) + 0.25 * (1 - w) + (n - 0.5) * 0.2 + (fine - 0.5) * 0.12;
+          br *= 1 - 0.2 * sstep(BASE - 0.22, BASE, w);                  // shadowed base, soft
+          br = Math.max(0, Math.min(1, br));
+          const i = ((oy + y) * T * 2 + (ox + x)) * 4;
+          img.data[i] = img.data[i + 1] = img.data[i + 2] = Math.round(255 * br);
+          img.data[i + 3] = Math.round(255 * a);
+        }
+      }
+      c2.putImageData(img, 0, 0);
+      return cv;
+    }
+
+    function mvpFor(camera, o) {
+      const V = camera.viewMatrix, P = camera.projectionMatrix;
+      const VT = Array.from(V);
+      for (let i = 0; i < 4; i++) VT[12 + i] = V[i] * o[0] + V[4 + i] * o[1] + V[8 + i] * o[2] + V[12 + i];
+      const M = new Float32Array(16);
+      for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+        let s = 0; for (let k = 0; k < 4; k++) s += P[k * 4 + r] * VT[c * 4 + k];
+        M[c * 4 + r] = s;
+      }
+      return M;
+    }
+
+    // Continuous overcast deck over rain areas: a dark flat underside and a lumpy,
+    // lighter top that rises where rain is heavier. Ragged, broken edges come from noise.
+    const DECK_VS = `#version 300 es
+      in vec3 a_pos; in vec4 a_v;                 // cover, shade, cell col, cell row
+      uniform mat4 u_mvp;
+      out float v_cover; out float v_shade; out vec2 v_uv;
+      void main() { v_cover = a_v.x; v_shade = a_v.y; v_uv = a_v.zw; gl_Position = u_mvp * vec4(a_pos, 1.0); }`;
+    const DECK_FS = `#version 300 es
+      precision highp float;
+      in float v_cover; in float v_shade; in vec2 v_uv;
+      uniform float u_time; uniform float u_top; uniform vec3 u_light;
+      out vec4 o;
+      float hh(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hh(i), hh(i + vec2(1, 0)), f.x), mix(hh(i + vec2(0, 1)), hh(i + vec2(1, 1)), f.x), f.y); }
+      float fbm(vec2 p) { float s = 0.0, a = 0.5; for (int k = 0; k < 5; k++) { s += a * vn(p); p *= 2.03; a *= 0.5; } return s; }
+      void main() {
+        vec2 p = v_uv * 0.45 + vec2(u_time * 0.004, u_time * 0.002);   // slow drift
+        float big = fbm(p), fine = fbm(p * 3.7 + 11.0);
+        float dens = v_cover * 1.25 + (big - 0.5) * 0.9 + (fine - 0.5) * 0.35;
+        float a = smoothstep(0.35, 0.75, dens) * mix(0.82, 0.92, u_top);
+        if (a < 0.01) discard;
+        float b = v_shade * (0.7 + 0.45 * big + 0.25 * (fine - 0.5));   // lumpy light and shadow
+        o = vec4(clamp(u_light * b, 0.0, 1.0) * a, a);
+      }`;
+
+    // ---- Volumetric clouds: each pixel's line of sight is followed through a 3D cloud
+    // field. Radar sets where clouds are, how tall and how dense; 3D noise adds billows;
+    // a second march toward the sun gives bright tops, soft shadows and dark bases.
+    const VOL_VS = `#version 300 es
+      out vec2 v_ndc;
+      void main() { vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2) * 2.0 - 1.0; v_ndc = p; gl_Position = vec4(p, 0.0, 1.0); }`;
+    const VOL_FS = `#version 300 es
+      precision highp float; precision highp sampler3D;
+      in vec2 v_ndc; out vec4 o;
+      uniform vec3 u_eye, u_right, u_up, u_back, u_sun;
+      uniform vec4 u_proj;                       // P00, P11, P20, P21
+      uniform vec4 u_geo;                        // lat0, cell-area half width (rad lon), half height (rad lat), base (m)
+      uniform vec4 u_opt;                        // height scale, thickness, time, step scale
+      uniform vec2 u_mid;                        // where the origin sits in the radar grid (0-1)
+      uniform float u_mix, u_alpha, u_paint;
+      uniform sampler2D u_pal;
+      uniform sampler2D u_a, u_b; uniform sampler3D u_n;
+      const float R = 6378137.0;
+      float heightOf(vec3 p) { float q = dot(p, p) + 2.0 * R * p.z; return q / (R + sqrt(R * R + q)); }
+      vec2 uvOf(vec3 p) {
+        float rr = R + p.z, dlat = p.y / rr - p.x * p.x * tan(u_geo.x) / (2.0 * R * R);
+        float dlon = p.x / (rr * cos(u_geo.x + dlat));
+        return u_mid + vec2(dlon / (2.0 * u_geo.y), -dlat / (2.0 * u_geo.z));
+      }
+      vec2 radar(vec2 uv) { return mix(texture(u_a, uv).rg, texture(u_b, uv).rg, u_mix); }
+      // Bends the radar's square cells into natural edges. Same at every height, so the
+      // ground colors, rain and cloud all line up.
+      vec2 bend(vec2 uv, vec2 xy) { return uv + (texture(u_n, vec3(xy, 5000.0) / 34000.0).gb - 0.5) * 0.010; }
+      // x = cloud, y = falling rain, z = height within the cloud (0-1)
+      vec3 field(vec3 p, bool fine) {
+        float h = heightOf(p);
+        vec2 uv = uvOf(p);
+        vec2 e = min(uv, 1.0 - uv);
+        if (min(e.x, e.y) <= 0.0) return vec3(0.0);
+        float fade = smoothstep(0.0, 0.12, min(e.x, e.y));     // no straight edge
+        vec3 w = vec3(p.xy + vec2(u_opt.z * 9.0, u_opt.z * 3.0), h);
+        vec4 big = texture(u_n, vec3(w.xy, w.z * 0.6) / 34000.0);
+        uv = bend(uv, w.xy);
+        vec2 rd = radar(uv);
+        float d = rd.x * 85.0 * fade, anv = rd.y * fade;
+        if (d < 5.0 && anv < 0.02) return vec3(0.0);
+        float base = u_geo.w * (0.92 + 0.16 * big.g);
+        float power = clamp((d - 8.0) / 46.0, 0.0, 1.0);
+        float rain = 0.0;
+        if (h < base) return vec3(0.0, smoothstep(22.0, 50.0, d) * smoothstep(0.0, 250.0, h), 0.0);
+        float lump = texture(u_n, vec3(w.xy, 0.37 * 27000.0) / 27000.0).r * 0.62 + texture(u_n, vec3(w.yx, 0.7 * 11000.0) / 11000.0).r * 0.38;
+        float top = base + (900.0 + 11200.0 * pow(power, 1.5)) * u_opt.x * (0.25 + 1.35 * lump);
+        float hn = (h - base) / (top - base), c = 0.0;
+        float cover = smoothstep(4.0, 15.0, d);
+        if (hn < 1.0 && d >= 5.0) {
+          float n = texture(u_n, w / vec3(16500.0, 16500.0, 11500.0)).r * 0.6 + big.r * 0.4;
+          float prof = smoothstep(0.0, 0.05, hn) * (1.0 - smoothstep(0.55, 1.0, hn));
+          c = clamp((n - mix(0.66, 0.20, cover) - 0.28 * (1.0 - prof)) / 0.22, 0.0, 1.0) * smoothstep(0.0, 0.04, hn);
+        }
+        if (anv > 0.02) {                                       // thunderstorm anvil, spread downwind
+          float az = (h / u_opt.x - 10400.0) / 1500.0;
+          float sheet = smoothstep(-1.0, -0.4, az) * (1.0 - smoothstep(0.1, 1.0, az));
+          float an = texture(u_n, w / vec3(22000.0, 15000.0, 6000.0)).r;
+          float ac = clamp((anv * 1.6 * sheet + an * 0.55 - 0.75) / 0.4, 0.0, 1.0) * 0.55;
+          if (ac > c) { c = ac; hn = 0.9; }
+        }
+        if (fine && c > 0.0 && c < 0.98) {                      // carve cauliflower detail into the edges
+          vec4 f = texture(u_n, w / vec3(4300.0, 4300.0, 3700.0));
+          c = clamp(c - (1.0 - c) * (0.2 + 0.8 * f.b) * 0.7 * (1.0 - f.r * 0.6), 0.0, 1.0);
+        }
+        return vec3(c, 0.0, clamp(hn, 0.0, 1.0));
+      }
+      vec2 shell(vec3 e, vec3 d, float h) {                     // where the ray crosses height h
+        float K = 2.0 * R * h + h * h, b = dot(e, d) + R * d.z, c = dot(e, e) + 2.0 * R * e.z - K, q = b * b - c;
+        if (q < 0.0) return vec2(1e9, -1e9);
+        float s = -(b + (b < 0.0 ? -1.0 : 1.0) * sqrt(q)), t = c / s;
+        return vec2(min(s, t), max(s, t));
+      }
+      float hg(float c, float g) { float k = 1.0 + g * g - 2.0 * g * c; return (1.0 - g * g) / (k * sqrt(k)); }
+      void main() {
+        vec3 dir = normalize(u_right * ((v_ndc.x + u_proj.z) / u_proj.x) + u_up * ((v_ndc.y + u_proj.w) / u_proj.y) - u_back);
+        float H = 14500.0 * u_opt.x + u_geo.w;
+        vec2 outer = shell(u_eye, dir, H), ground = shell(u_eye, dir, 0.0);
+        float t0 = max(outer.x, 0.0), t1 = outer.y;
+        if (ground.x > 0.0 && ground.x < 1e8) t1 = min(t1, ground.x);
+        vec2 ext = vec2(u_geo.y * cos(u_geo.x), u_geo.z) * R * 1.25;       // stay inside the radar area
+        vec2 inv = 1.0 / (dir.xy + vec2(1e-7)), s0 = (-ext - u_eye.xy) * inv, s1 = (ext - u_eye.xy) * inv;
+        vec2 lo = min(s0, s1), hi = max(s0, s1);
+        t0 = max(t0, max(lo.x, lo.y)); t1 = min(t1, min(hi.x, hi.y));
+        if (t1 <= t0) { o = vec4(0.0); return; }
+        float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+        float mu = dot(dir, u_sun), phase = mix(hg(mu, 0.55), hg(mu, -0.25), 0.45);
+        float T = 1.0, firstT = -1.0; vec3 L = vec3(0.0);
+        float t = t0, st = 0.0;
+        for (int i = 0; i < 200; i++) {
+          st = max(170.0, t * 0.0016) * u_opt.w;
+          if (i == 0) t += st * jitter;
+          if (t >= t1 || T < 0.015) break;
+          vec3 p = u_eye + dir * t, f = field(p, true);
+          if (f.x + f.y <= 0.0) { t += st * 1.9; continue; }
+          if (f.x > 0.0) {
+            float od = 0.0, l = 160.0;
+            for (int k = 0; k < 5; k++) { od += field(p + u_sun * l, false).x * l * 0.75; l *= 1.95; }
+            od *= 0.0042 * u_opt.y;
+            float sig = f.x * 0.0072 * u_opt.y;
+            float direct = exp(-od) * 0.75 * (0.55 + 0.45 * phase) + exp(-od * 0.22) * 0.42;      // single + soft multiple scattering
+            float amb = mix(0.20, 0.52, sqrt(f.z)) * (0.75 + 0.25 * (1.0 - f.x));
+            vec3 col = vec3(1.0, 0.965, 0.91) * direct + vec3(0.74, 0.83, 0.98) * amb;
+            float a = 1.0 - exp(-sig * st);
+            L += T * a * col; T *= 1.0 - a;
+          } else {
+            float a = 1.0 - exp(-f.y * 0.00022 * st);            // gray rain shafts under heavy cells
+            L += T * a * vec3(0.42, 0.47, 0.53); T *= 1.0 - a;
+          }
+          if (firstT < 0.0) firstT = t;
+          t += st;
+        }
+        float a = 1.0 - T;
+        vec4 paint = vec4(0.0);
+        if (u_paint > 0.0 && ground.x > 0.0 && ground.x < 1e8) {           // radar colors + cloud shadow on the ground
+          vec3 g = u_eye + dir * ground.x;
+          vec2 uv = uvOf(g), e = min(uv, 1.0 - uv);
+          float edge = min(e.x, e.y);
+          if (edge > 0.0) {
+            float d = radar(bend(uv, g.xy + vec2(u_opt.z * 9.0, u_opt.z * 3.0))).x * 85.0 * smoothstep(0.0, 0.12, edge);
+            float od = 0.0;
+            for (int k = 0; k < 6; k++) od += field(g + u_sun * ((u_geo.w + 250.0 + float(k) * 700.0) / u_sun.z), false).x;
+            float shade = 0.42 * (1.0 - exp(-od * 0.9)), pa = 0.62 * smoothstep(8.0, 13.0, d);
+            vec3 pc = texture(u_pal, vec2((clamp(d, 0.0, 75.0) * 2.0 + 0.5) / 151.0, 0.5)).rgb * (1.0 - shade * 0.6);
+            paint = vec4(pc * pa, 1.0 - (1.0 - pa) * (1.0 - shade)) * u_paint;
+          }
+        }
+        if (a < 0.004) { o = paint; return; }
+        L = L / (1.0 + 0.16 * L);
+        L = mix(L, vec3(0.70, 0.79, 0.90) * a, 0.35 * (1.0 - exp(-max(firstT, 0.0) / 420000.0)));   // distance haze
+        L = clamp(L, 0.0, 1.0) * u_alpha; a *= u_alpha;
+        o = vec4(L + paint.rgb * (1.0 - a), a + paint.a * (1.0 - a));
+      }`;
+    const BLIT_FS = `#version 300 es
+      precision highp float; in vec2 v_ndc; out vec4 o; uniform sampler2D u_tex;
+      void main() {                                             // smooth upscale, hides the sampling grain
+        vec2 uv = v_ndc * 0.5 + 0.5, px = 1.0 / vec2(textureSize(u_tex, 0));
+        o = texture(u_tex, uv) * 0.36;
+        for (int i = 0; i < 4; i++) {
+          vec2 d = i == 0 ? vec2(1, 0.4) : i == 1 ? vec2(-0.4, 1) : i == 2 ? vec2(-1, -0.4) : vec2(0.4, -1);
+          o += texture(u_tex, uv + d * px) * 0.16;
+        }
+      }`;
+
+    // Tileable 3D noise: r = billowy (cells + smooth noise), g/b = smooth noise and fine cells
+    function makeNoise3D(S) {
+      let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+      const lattice = (n) => { const a = new Float32Array(n * n * n); for (let i = 0; i < a.length; i++) a[i] = rnd(); return a; };
+      const value = (L, n) => (x, y, z) => {
+        x *= n; y *= n; z *= n;
+        const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z), q = (v) => v * v * v * (v * (v * 6 - 15) + 10);
+        const fx = q(x - xi), fy = q(y - yi), fz = q(z - zi), g = (i, j, k) => L[((k % n) * n + (j % n)) * n + (i % n)];
+        const m = (a, b, t) => a + (b - a) * t;
+        return m(m(m(g(xi, yi, zi), g(xi + 1, yi, zi), fx), m(g(xi, yi + 1, zi), g(xi + 1, yi + 1, zi), fx), fy),
+                 m(m(g(xi, yi, zi + 1), g(xi + 1, yi, zi + 1), fx), m(g(xi, yi + 1, zi + 1), g(xi + 1, yi + 1, zi + 1), fx), fy), fz);
+      };
+      const worley = (n) => {
+        const P = new Float32Array(n * n * n * 3); for (let i = 0; i < P.length; i++) P[i] = rnd();
+        return (x, y, z) => {
+          x *= n; y *= n; z *= n;
+          const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z); let best = 9;
+          for (let k = -1; k <= 1; k++) for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+            const a = (((zi + k + n) % n) * n + ((yi + j + n) % n)) * n + ((xi + i + n) % n);
+            const dx = xi + i + P[a * 3] - x, dy = yi + j + P[a * 3 + 1] - y, dz = zi + k + P[a * 3 + 2] - z, d = dx * dx + dy * dy + dz * dz;
+            if (d < best) best = d;
+          }
+          return 1 - Math.min(1, Math.sqrt(best));
+        };
+      };
+      const v1 = value(lattice(4), 4), v2 = value(lattice(8), 8), v3 = value(lattice(16), 16), v4 = value(lattice(5), 5);
+      const w1 = worley(4), w2 = worley(8), w3 = worley(14), out = new Uint8Array(S * S * S * 4);
+      for (let k = 0, o = 0; k < S; k++) for (let j = 0; j < S; j++) for (let i = 0; i < S; i++, o += 4) {
+        const x = i / S, y = j / S, z = k / S;
+        const sm = v1(x, y, z) * 0.55 + v2(x, y, z) * 0.3 + v3(x, y, z) * 0.15;
+        const ce = w1(x, y, z) * 0.6 + w2(x, y, z) * 0.28 + w3(x, y, z) * 0.12;
+        const b = Math.min(1, Math.max(0, (ce * 0.72 + sm * 0.42 - 0.22) / 0.72));
+        out[o] = b * 255; out[o + 1] = sm * 255; out[o + 2] = (1 - w2(x, y, z) * 0.6 - w3(x, y, z) * 0.4) * 255; out[o + 3] = v4(x, y, z) * 255;
+      }
+      return out;
+    }
+    const phone = matchMedia("(max-width: 700px), (pointer: coarse)").matches;
+    const VOL = { low: { scale: 0.34, step: 2.1 }, medium: { scale: 0.5, step: 1.3 }, high: { scale: 0.75, step: 0.9 } }[
+      CONFIG.cloudDetail === "auto" ? (phone ? "low" : "medium") : CONFIG.cloudDetail] || { scale: 0.5, step: 1.3 };
+
+    const CLOUD_FLOATS = 14;   // center3, size, shade, seed, alpha, tint3, up3, aspect
+
+    const SkyNode = RenderNode.createSubclass({
+      constructor() {
+        this.consumes = { required: ["composite-color"] };
+        this.produces = "composite-color";   // after the map's haze, before site dots and labels
+        this.rainCount = 0; this.cloudCount = 0; this.pending = null;
+        this.showPaint = true; this.showRain = CONFIG.rainStreaks; this.showClouds = true; this.origin = [0, 0, 0];
+        this.cloudData = null; this.sorted = null; this.lastEye = null; this.lastSort = 0;
+      },
+      setData(d) { this.pending = d; this.requestRender(); },
+      setVolume(v) { this.pendingVol = v; this.requestRender(); },
+      initVolume(gl) {
+        const v = this.vol = { p: this.program(gl, VOL_VS, VOL_FS), blit: this.program(gl, VOL_VS, BLIT_FS), vao: gl.createVertexArray(), u: {} };
+        for (const n of ["eye", "right", "up", "back", "sun", "proj", "geo", "opt", "mid", "mix", "a", "b", "n", "alpha", "paint", "pal"]) v.u[n] = gl.getUniformLocation(v.p, "u_" + n);
+        v.ut = gl.getUniformLocation(v.blit, "u_tex");
+        const S = 64;
+        v.noise = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_3D, v.noise);
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA8, S, S, S, 0, gl.RGBA, gl.UNSIGNED_BYTE, makeNoise3D(S));
+        gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        for (const w of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) gl.texParameteri(gl.TEXTURE_3D, w, gl.REPEAT);
+        gl.bindTexture(gl.TEXTURE_3D, null);
+        v.pal = gl.createTexture();                             // radar color scale, 0 to 75 dBZ
+        gl.bindTexture(gl.TEXTURE_2D, v.pal);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, RADAR.length, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(RADAR.flatMap((c) => [...c, 255])));
+        for (const f of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, f, gl.LINEAR);
+        for (const f of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, f, gl.CLAMP_TO_EDGE);
+        gl.bindTexture(gl.TEXTURE_2D, null);
+        v.grid = [gl.createTexture(), gl.createTexture()];
+        v.color = gl.createTexture(); v.fbo = gl.createFramebuffer(); v.w = v.h = 0;
+        v.key = ""; v.last = 0; v.started = 0;
+      },
+      gridTexture(gl, tex, data) {
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, W, H, 0, gl.RG, gl.UNSIGNED_BYTE, data);
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+        for (const f of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, f, gl.LINEAR);
+        for (const f of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, f, gl.CLAMP_TO_EDGE);
+        gl.bindTexture(gl.TEXTURE_2D, null);
+      },
+      drawVolume(gl) {
+        if (!this.vol) this.initVolume(gl);
+        const v = this.vol, now = performance.now();
+        if (this.pendingVol) {                                  // new radar frame: blend from the old one
+          const d = this.pendingVol; this.pendingVol = null;
+          const same = v.data && v.data.gen === d.gen;
+          this.gridTexture(gl, v.grid[0], (same ? v.data : d).rg);
+          this.gridTexture(gl, v.grid[1], d.rg);
+          v.data = d; v.started = same ? now : 0;
+        }
+        if (!v.data) return;
+        const mix = Math.min(1, (now - v.started) / 550), d = v.data, cam = this.camera;
+        const vp = gl.getParameter(gl.VIEWPORT), out = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+        const w = Math.max(8, Math.round(vp[2] * VOL.scale)), h = Math.max(8, Math.round(vp[3] * VOL.scale));
+        const V = cam.viewMatrix, P = cam.projectionMatrix, e = cam.eye;
+        const key = [w, h, ...e, V[0], V[5], V[10], V[2], P[0]].map((x) => x.toPrecision(9)).join() + "|" + d.id + this.showPaint;
+        const moved = key !== v.key;
+        gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.disable(gl.SCISSOR_TEST); gl.depthMask(false);
+        gl.bindVertexArray(v.vao);
+        // Redraw the clouds only when something changed; between redraws reuse the last picture.
+        if (moved || mix < 1 || now - v.last > 160) {
+          v.key = key; v.last = now;
+          if (v.w !== w || v.h !== h) {
+            v.w = w; v.h = h;
+            gl.bindTexture(gl.TEXTURE_2D, v.color);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+            for (const f of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, f, gl.LINEAR);
+            for (const f of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, f, gl.CLAMP_TO_EDGE);
+            gl.bindFramebuffer(gl.FRAMEBUFFER, v.fbo);
+            gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, v.color, 0);
+            gl.bindTexture(gl.TEXTURE_2D, null);
+          }
+          gl.bindFramebuffer(gl.FRAMEBUFFER, v.fbo);
+          gl.viewport(0, 0, w, h); gl.disable(gl.BLEND);
+          const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+          const enu = (a) => [dot(a, d.E), dot(a, d.N), dot(a, d.U)], u = v.u;
+          gl.useProgram(v.p);
+          gl.uniform3fv(u.eye, enu([e[0] - d.origin[0], e[1] - d.origin[1], e[2] - d.origin[2]]));
+          gl.uniform3fv(u.right, enu([V[0], V[4], V[8]])); gl.uniform3fv(u.up, enu([V[1], V[5], V[9]])); gl.uniform3fv(u.back, enu([V[2], V[6], V[10]]));
+          let sun = this.sunLight?.direction ? enu(Array.from(this.sunLight.direction)) : [-0.5, -0.4, 0.75];
+          sun[2] = Math.max(sun[2], 0.42);                      // keep clouds lit early, late and at night
+          const sl = Math.hypot(...sun); gl.uniform3fv(u.sun, sun.map((x) => x / sl));
+          gl.uniform4f(u.proj, P[0], P[5], P[8], P[9]);
+          gl.uniform4f(u.geo, d.lat0, d.halfLon, d.halfLat, CONFIG.cloudBaseM);
+          gl.uniform4f(u.opt, CONFIG.cloudHeight, CONFIG.cloudThickness, (now / 1000) % 3600, VOL.step);
+          gl.uniform2fv(u.mid, d.mid); gl.uniform1f(u.mix, mix * mix * (3 - 2 * mix));
+          const down = V[2] * d.U[0] + V[6] * d.U[1] + V[10] * d.U[2];          // 1 = looking straight down
+          const k = Math.min(1, Math.max(0, (down - 0.72) / 0.24));
+          const camZ = this.view?.camera?.position?.z ?? 1e5;      // colors fade away when you're down in the rain
+          const paint = this.showPaint ? Math.min(1, Math.max(0, (camZ - 1200) / 3000)) : 0;
+          const see = CONFIG.cloudOpacityBoth + (CONFIG.cloudOpacityFromAbove - CONFIG.cloudOpacityBoth) * k * k * (3 - 2 * k);
+          gl.uniform1f(u.paint, paint);
+          gl.uniform1f(u.alpha, 1 - (1 - see) * paint);            // solid in "3D storms" and when you're down low
+          gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, v.pal); gl.uniform1i(u.pal, 3);
+          gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_3D, v.noise); gl.uniform1i(u.n, 2);
+          gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, v.grid[1]); gl.uniform1i(u.b, 1);
+          gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, v.grid[0]); gl.uniform1i(u.a, 0);
+          gl.drawArrays(gl.TRIANGLES, 0, 3);
+          gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, null);
+          gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_3D, null);
+          gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, null);
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, out); gl.viewport(vp[0], vp[1], vp[2], vp[3]);
+        }
+        gl.enable(gl.BLEND);
+        gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        gl.useProgram(v.blit);
+        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, v.color); gl.uniform1i(v.ut, 0);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        gl.bindTexture(gl.TEXTURE_2D, null); gl.bindVertexArray(null); gl.useProgram(null);
+        if (mix < 1) this.requestRender();
+        else if (!this.drift) this.drift = setTimeout(() => { this.drift = 0; this.requestRender(); }, 170);   // slow drift
+      },
+      program(gl, vs, fs) {
+        const sh = (type, src) => {
+          const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+          if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+          return s;
+        };
+        const p = gl.createProgram();
+        gl.attachShader(p, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs));
+        gl.linkProgram(p);
+        if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+        return p;
+      },
+      init(gl) {
+        this.rp = this.program(gl, RAIN_VS, RAIN_FS);
+        this.cp = this.program(gl, CLOUD_VS, CLOUD_FS);
+        const L = (p, n) => gl.getAttribLocation(p, n), U = (p, n) => gl.getUniformLocation(p, n);
+        this.rl = { base: L(this.rp, "a_base"), top: L(this.rp, "a_top"), misc: L(this.rp, "a_misc"), end: L(this.rp, "a_end"),
+                    mvp: U(this.rp, "u_mvp"), time: U(this.rp, "u_time"), color: U(this.rp, "u_color"), eye: U(this.rp, "u_eye") };
+        this.cl = { center: L(this.cp, "a_center"), par: L(this.cp, "a_par"), tint: L(this.cp, "a_tint"), ext: L(this.cp, "a_ext"),
+                    mvp: U(this.cp, "u_mvp"), eye: U(this.cp, "u_eye"), camUp: U(this.cp, "u_camUp"),
+                    tex: U(this.cp, "u_tex"), light: U(this.cp, "u_light") };
+        this.dp = this.program(gl, DECK_VS, DECK_FS);
+        this.dl = { pos: L(this.dp, "a_pos"), v: L(this.dp, "a_v"), mvp: U(this.dp, "u_mvp"),
+                    time: U(this.dp, "u_time"), top: U(this.dp, "u_top"), light: U(this.dp, "u_light") };
+        this.dvao = gl.createVertexArray(); this.dvbo = gl.createBuffer(); this.dibo = gl.createBuffer();
+        this.rvao = gl.createVertexArray(); this.rvbo = gl.createBuffer();
+        this.cvao = gl.createVertexArray(); this.cvbo = gl.createBuffer();
+        this.tex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, this.tex);
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, makeCloudAtlas());
+        gl.generateMipmap(gl.TEXTURE_2D);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.bindTexture(gl.TEXTURE_2D, null);
+      },
+      upload(gl) {
+        const d = this.pending; this.pending = null;
+        this.origin = d.origin;
+        this.rainCount = d.rainVerts;
+        gl.bindVertexArray(this.rvao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.rvbo);
+        gl.bufferData(gl.ARRAY_BUFFER, d.rain, gl.DYNAMIC_DRAW);
+        let S = 40, L = this.rl;
+        gl.enableVertexAttribArray(L.base); gl.vertexAttribPointer(L.base, 3, gl.FLOAT, false, S, 0);
+        gl.enableVertexAttribArray(L.top);  gl.vertexAttribPointer(L.top, 3, gl.FLOAT, false, S, 12);
+        gl.enableVertexAttribArray(L.misc); gl.vertexAttribPointer(L.misc, 3, gl.FLOAT, false, S, 24);
+        gl.enableVertexAttribArray(L.end);  gl.vertexAttribPointer(L.end, 1, gl.FLOAT, false, S, 36);
+        // cloud deck: two sheets (underside, top) in one vertex buffer
+        this.deckBottom = d.deckBottomCount; this.deckTop = d.deckTopCount;
+        gl.bindVertexArray(this.dvao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.dvbo);
+        gl.bufferData(gl.ARRAY_BUFFER, d.deck, gl.DYNAMIC_DRAW);
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.dibo);
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, d.deckIdx, gl.DYNAMIC_DRAW);
+        gl.enableVertexAttribArray(this.dl.pos); gl.vertexAttribPointer(this.dl.pos, 3, gl.FLOAT, false, 28, 0);
+        gl.enableVertexAttribArray(this.dl.v);   gl.vertexAttribPointer(this.dl.v, 4, gl.FLOAT, false, 28, 12);
+        gl.bindVertexArray(null);
+        this.cloudCount = d.clouds;
+        this.cloudData = d.cloud;
+        this.sorted = new Float32Array(d.cloud.length);
+        this.lastEye = null;                                 // force a re-sort
+        gl.bindVertexArray(this.cvao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.cvbo);
+        gl.bufferData(gl.ARRAY_BUFFER, d.cloud, gl.DYNAMIC_DRAW);
+        S = CLOUD_FLOATS * 4; L = this.cl;
+        const attr = (loc, n, off) => {
+          gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, n, gl.FLOAT, false, S, off);
+          gl.vertexAttribDivisor(loc, 1);
+        };
+        attr(L.center, 3, 0); attr(L.par, 4, 12); attr(L.tint, 3, 28); attr(L.ext, 4, 40);
+        gl.bindVertexArray(null);
+      },
+      // Draw far clouds first so nearer clouds cover them correctly.
+      sortClouds(gl, ex, ey, ez) {
+        const n = this.cloudCount, F = CLOUD_FLOATS, src = this.cloudData, dst = this.sorted;
+        const dist = new Float32Array(n), idx = new Uint32Array(n);
+        for (let i = 0; i < n; i++) {
+          const b = i * F, dx = src[b] - ex, dy = src[b + 1] - ey, dz = src[b + 2] - ez;
+          dist[i] = dx * dx + dy * dy + dz * dz; idx[i] = i;
+        }
+        idx.sort((a, b) => dist[b] - dist[a]);
+        for (let j = 0; j < n; j++) dst.set(src.subarray(idx[j] * F, idx[j] * F + F), j * F);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.cvbo);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, dst);
+      },
+      render() {
+        const gl = this.gl;
+        const output = this.bindRenderTarget();
+        try {
+          if (!this.rp) this.init(gl);
+          if (this.pending) this.upload(gl);
+          if (volumetric && this.showClouds) {
+            try { this.drawVolume(gl); }
+            catch (e) {                                         // graphics card can't do it: use the older clouds
+              console.warn("Volumetric clouds unavailable, using the simpler clouds", e);
+              volumetric = false;
+              updateFlat();
+              gl.depthMask(true);
+              setTimeout(() => shownTime !== null && showFrame(shownTime));
+            }
+          }
+          const drawRain = this.showRain && this.rainCount, drawClouds = this.showClouds && this.cloudCount;
+          const drawDeck = this.showClouds && (this.deckBottom || this.deckTop);
+          if (drawRain || drawClouds || drawDeck) {
+            const M = mvpFor(this.camera, this.origin), o = this.origin, eye = this.camera.eye;
+            const ex = eye[0] - o[0], ey = eye[1] - o[1], ez = eye[2] - o[2];
+            if (CONFIG.rainDepthTest) { gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); }
+            else gl.disable(gl.DEPTH_TEST);
+            gl.depthMask(false);
+            gl.enable(gl.BLEND);
+            gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+            if (drawRain) {
+              gl.useProgram(this.rp);
+              gl.uniformMatrix4fv(this.rl.mvp, false, M);
+              gl.uniform1f(this.rl.time, performance.now() / 1000);
+              gl.uniform4f(this.rl.color, 0.78, 0.82, 0.88, 0.5);
+              gl.uniform3f(this.rl.eye, ex, ey, ez);
+              gl.bindVertexArray(this.rvao);
+              gl.drawArrays(gl.LINES, 0, this.rainCount);
+            }
+            if (drawDeck) {
+              gl.disable(gl.CULL_FACE);
+              gl.useProgram(this.dp);
+              gl.uniformMatrix4fv(this.dl.mvp, false, M);
+              gl.uniform1f(this.dl.time, performance.now() / 1000);
+              gl.uniform3f(this.dl.light, 1.0, 0.98, 0.95);
+              gl.bindVertexArray(this.dvao);
+              // draw the far sheet first: from above, underside then top; from below, the reverse
+              const above = (this.view?.camera?.position?.z ?? 1e5) > CONFIG.cloudBaseM + 600;
+              const sheets = [[0, this.deckBottom, 0], [this.deckBottom, this.deckTop, 1]];
+              if (!above) sheets.reverse();
+              for (const [off, count, top] of sheets) {
+                if (!count) continue;
+                gl.uniform1f(this.dl.top, top);
+                gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, off * 4);
+              }
+              this.requestRender();   // slow drift
+            }
+            if (drawClouds) {
+              const le = this.lastEye;
+              const moved = !le || Math.hypot(ex - le[0], ey - le[1], ez - le[2]) > 250;
+              if (moved) {
+                if (performance.now() - this.lastSort > 120) {
+                  this.sortClouds(gl, ex, ey, ez);
+                  this.lastEye = [ex, ey, ez]; this.lastSort = performance.now();
+                } else this.requestRender();                 // sort again shortly
+              }
+              const cu = this.camera.up;
+              gl.disable(gl.CULL_FACE);
+              gl.useProgram(this.cp);
+              gl.uniformMatrix4fv(this.cl.mvp, false, M);
+              gl.uniform3f(this.cl.eye, ex, ey, ez);
+              gl.uniform3f(this.cl.camUp, cu[0], cu[1], cu[2]);
+              gl.uniform3f(this.cl.light, 1.0, 0.98, 0.95);
+              gl.activeTexture(gl.TEXTURE0);
+              gl.bindTexture(gl.TEXTURE_2D, this.tex);
+              gl.uniform1i(this.cl.tex, 0);
+              gl.bindVertexArray(this.cvao);
+              gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, this.cloudCount);
+              gl.bindTexture(gl.TEXTURE_2D, null);
+            }
+            gl.bindVertexArray(null);
+            gl.useProgram(null);
+            gl.depthMask(true);
+            if (drawRain) this.requestRender();   // keep the rain falling
+          }
+        } catch (e) {
+          console.error("Clouds/rain failed", e);
+          this.rainCount = this.cloudCount = this.deckBottom = this.deckTop = 0;
+        }
+        return output;
+      }
+    });
+
+    const skyNode = new SkyNode({ view });
+
+    // One-time: 3D position of every radar cell, plus its east/north span and up direction
+    const cellC = new Float64Array(W * H * 3), cellE = new Float64Array(W * H * 3),
+          cellN = new Float64Array(W * H * 3), cellU = new Float64Array(W * H * 3);
+    const skyOrigin = new Float64Array(3);
+    function precomputeCells() {
+      const src = new Float64Array(W * H * 4 * 3);
+      for (let row = 0; row < H; row++) for (let col = 0; col < W; col++) {
+        const i = row * W + col, lon = ext.xmin + (col + 0.5) * dx, lat = ext.ymax - (row + 0.5) * dy;
+        src.set([lon, lat, 0, lon + dx, lat, 0, lon, lat + dy, 0, lon, lat, 1000], i * 12);
+      }
+      const rc = new Float64Array(src.length);
+      webgl.toRenderCoordinates(view, src, 0, { wkid: 4326 }, rc, 0, W * H * 4);
+      for (let i = 0; i < W * H; i++) {
+        const b = i * 12;
+        for (let k = 0; k < 3; k++) {
+          cellC[i * 3 + k] = rc[b + k];
+          cellE[i * 3 + k] = rc[b + 3 + k] - rc[b + k];
+          cellN[i * 3 + k] = rc[b + 6 + k] - rc[b + k];
+          cellU[i * 3 + k] = (rc[b + 9 + k] - rc[b + k]) / 1000;
+        }
+      }
+      const mid = (Math.floor(H / 2) * W + Math.floor(W / 2)) * 3;
+      skyOrigin.set([cellC[mid], cellC[mid + 1], cellC[mid + 2]]);
+    }
+    precomputeCells();
+
+    // place a point in cell i at fractional offset (fx, fy) and height h (m), relative to origin
+    function cellPoint(i, fx, fy, h, out, o) {
+      const b = i * 3;
+      for (let k = 0; k < 3; k++) {
+        out[o + k] = cellC[b + k] + cellE[b + k] * fx + cellN[b + k] * fy + cellU[b + k] * h - skyOrigin[k];
+      }
+    }
+
+    // Cloud type for a radar intensity (dBZ):
+    //   shade = base brightness (lower = darker), levels/step = tower count and spacing (m),
+    //   topLift = how much lighter tower tops get, tint = color cast
+    function cloudStyle(d) {
+      if (d >= 55) return { name: "severe",  shade: 0.24, levels: 8, step: 1800, topLift: 0.22, alpha: 0.88, anvil: true,
+                            tint: [0.84, 0.97, 0.90] };   // greenish-black: hail-producing storm
+      if (d >= 45) return { name: "thunder", shade: 0.30, levels: 7, step: 1650, topLift: 0.30, alpha: 0.85, anvil: true,
+                            tint: [0.90, 0.92, 1.00] };   // dark blue-gray thunderstorm
+      if (d >= 35) return { name: "heavy",   shade: 0.42, levels: 4, step: 1400, topLift: 0.30, alpha: 0.78,
+                            tint: [0.94, 0.95, 1.00] };   // dark gray heavy rain
+      if (d >= 20) return { name: "rain",    shade: 0.60, levels: 2, step: 1100, topLift: 0.25, alpha: 0.68,
+                            tint: [0.97, 0.97, 1.00] };   // medium gray rain clouds
+      return               { name: "light",   shade: 0.84, levels: 0, step: 0,    topLift: 0,    alpha: 0.50,
+                            tint: [1.00, 1.00, 1.00] };   // light gray drizzle layer
+    }
+
+    let volId = 0;
+    function buildVolume(grid) {
+      // soft radar field (kept near its peak so small storms survive) + anvil field spread downwind
+      const src = Float32Array.from(grid), soft = blur(src), rg = new Uint8Array(W * H * 2);
+      let anv = Float32Array.from(src, (d) => Math.max(0, d - 42) / 14);
+      for (let k = 0; k < 3; k++) {
+        const b = blur(anv);
+        for (let i = 0; i < b.length; i++) anv[i] = Math.max(b[i], i % W ? b[i - 1] * 0.98 : 0);
+      }
+      for (let i = 0; i < W * H; i++) {
+        rg[i * 2] = Math.min(255, (soft[i] * 0.35 + src[i] * 0.65) * 3);     // dBZ / 85
+        rg[i * 2 + 1] = Math.min(255, anv[i] * 255);
+      }
+      const m = Math.floor(H / 2) * W + Math.floor(W / 2), unit = (a) => {
+        const v = [a[m * 3], a[m * 3 + 1], a[m * 3 + 2]], l = Math.hypot(...v); return v.map((x) => x / l); };
+      const rad = Math.PI / 180, lat0 = ext.ymax - (Math.floor(H / 2) + 0.5) * dy;
+      skyNode.setVolume({
+        id: ++volId, gen: extGen, rg, origin: Array.from(skyOrigin), E: unit(cellE), N: unit(cellN), U: unit(cellU),
+        lat0: lat0 * rad, halfLon: (ext.xmax - ext.xmin) / 2 * rad, halfLat: (ext.ymax - ext.ymin) / 2 * rad,
+        mid: [(Math.floor(W / 2) + 0.5) / W, (Math.floor(H / 2) + 0.5) / H]
+      });
+    }
+
+    function buildSky(grid) {
+      if (volumetric) buildVolume(grid);
+      // ---- rain streaks ----
+      const MAX = CONFIG.maxRainStreaks;
+      const rain = new Float32Array(MAX * 2 * 10);
+      let streaks = 0;
+      const tmp = new Float64Array(3);
+      for (let i = 0; i < W * H && streaks < MAX; i++) {
+        const dbz = grid[i];
+        if (dbz < CONFIG.rainStreakMinDbz) continue;
+        const n = Math.max(5, Math.min(40, Math.round((dbz - 5) * 0.9)));
+        const top = CONFIG.cloudBaseM;
+        for (let k = 0; k < n && streaks < MAX; k++) {
+          const fx = Math.random() - 0.5, fy = Math.random() - 0.5;
+          const phase = Math.random(), rate = 260 / top, len = 90 / top;
+          for (let end = 0; end < 2; end++) {
+            const o = (streaks * 2 + end) * 10;
+            cellPoint(i, fx, fy, 0, rain, o);
+            cellPoint(i, fx, fy, top, rain, o + 3);
+            rain[o + 6] = phase; rain[o + 7] = rate; rain[o + 8] = len; rain[o + 9] = end;
+          }
+          streaks++;
+        }
+      }
+      // ---- clouds: shaped and colored by what the radar shows ----
+      // 2x2-cell blocks; each gets a cloud type from the heaviest rain in it.
+      const BW = Math.ceil(W / 2), BH = Math.ceil(H / 2);
+      const bmax = new Uint8Array(BW * BH);
+      for (let row = 0; row < H; row++) for (let col = 0; col < W; col++) {
+        const b = (row >> 1) * BW + (col >> 1);
+        bmax[b] = Math.max(bmax[b], grid[row * W + col]);
+      }
+      const MAXP = 20000;
+      const puffs = [];   // [cell, fx, fy, height m, size m, shade, seed, alpha, tint, aspect]
+      // 1) find storm cores: local peaks, keeping only the strongest within ~4 blocks (~16 km)
+      const cands = [];
+      for (let br = 0; br < BH; br++) for (let bc = 0; bc < BW; bc++) {
+        const d = bmax[br * BW + bc];
+        if (d < CONFIG.towerMinDbz) continue;
+        let peak = true;
+        for (let r = br - 1; r <= br + 1 && peak; r++) for (let c = bc - 1; c <= bc + 1; c++) {
+          if (r >= 0 && r < BH && c >= 0 && c < BW && bmax[r * BW + c] > d) { peak = false; break; }
+        }
+        if (peak) cands.push([d, br, bc]);
+      }
+      if (volumetric) cands.length = 0;             // the volumetric clouds replace the puffs
+      cands.sort((a, b) => b[0] - a[0]);
+      const cores = [];
+      for (const cd of cands) {
+        if (cores.every((k) => Math.max(Math.abs(k[1] - cd[1]), Math.abs(k[2] - cd[2])) > 4)) cores.push(cd);
+      }
+      // 2) one cumulonimbus per core: a broad flat base, a wide body that barely narrows,
+      //    a lumpy top, and (thunderstorms) an anvil fanning out mostly downwind (east)
+      for (const [d, br, bc] of cores) {
+        if (puffs.length >= MAXP) break;
+        const s = cloudStyle(d);
+        const i = Math.min(H - 1, br * 2) * W + Math.min(W - 1, bc * 2);
+        const B = CONFIG.cloudBaseM, cx = 1.0, cy = 1.0;      // storm center (cell units from block corner)
+        const R = CONFIG.stormWidthCells * (0.7 + 0.3 * Math.min(1, (d - 30) / 25));   // radius, cells
+        const disc = (r) => { const a = Math.random() * Math.PI * 2, rr = Math.sqrt(Math.random()) * r; return [cx + Math.cos(a) * rr, cy + Math.sin(a) * rr]; };
+        const L = Math.max(2, s.levels);
+        const topBody = B + 900 + (L - 1) * s.step * 0.8;
+        const topShade = Math.min(1.0, s.shade + (0.95 - s.shade) * 0.85);
+        // wide, flat, dark base
+        for (let k = 0; k < 7; k++) {
+          const [fx, fy] = disc(R * 1.05);
+          puffs.push([i, fx, fy, B + 400 + Math.random() * 200, 5000 + Math.random() * 2000, s.shade, Math.random(), 0.95, s.tint, 0.5]);
+        }
+        // body: a tall column, same width all the way up; dark gray low, brighter higher
+        for (let k = 0; k < L; k++) {
+          const up = k / Math.max(1, L - 1);
+          const per = 6;
+          for (let j = 0; j < per; j++) {
+            const [fx, fy] = disc(R);
+            puffs.push([i, fx, fy, B + 900 + k * s.step * 0.8 + Math.random() * 400, 4500 + Math.random() * 2000,
+                        s.shade + Math.sqrt(up) * (topShade - s.shade), Math.random(), 0.95, s.tint, 0.8]);
+          }
+        }
+        // cauliflower top
+        for (let k = 0; k < 4; k++) {
+          const [fx, fy] = disc(R * 0.6);
+          puffs.push([i, fx, fy, topBody + 700 + Math.random() * 400, 4000 + Math.random() * 1500, topShade, Math.random(), 0.95, s.tint, 0.8]);
+        }
+        if (s.anvil) {
+          // anvil: broad, thin, flat sheet on top, overhanging all round and
+          // stretching far downwind (east); thins out toward its far edge
+          const aBase = topBody + 300;
+          for (let k = 0; k < 22; k++) {
+            const t = Math.random();
+            const fx = cx - 1.1 * R + t * 5.0 * R;
+            const fy = cy + (Math.random() - 0.5) * 2 * R * (1.1 + t * 1.2);
+            puffs.push([i, fx, fy, aBase + Math.random() * 500, 5000 + Math.random() * 5000,
+                        topShade * (0.9 + 0.1 * Math.random()), Math.random(), 0.92 - t * 0.35, s.tint, 0.26]);
+          }
+          // overshooting top: small dome punching above the anvil over the core
+          puffs.push([i, cx, cy, aBase + 900, 4500, topShade, Math.random(), 0.9, s.tint, 0.7]);
+        }
+      }
+      const F = 14, cloud = new Float32Array(puffs.length * F);
+      puffs.forEach((p, j) => {
+        cellPoint(p[0], p[1] - 0.5, p[2] - 0.5, p[3], tmp, 0);
+        const u = p[0] * 3, ul = Math.hypot(cellU[u], cellU[u + 1], cellU[u + 2]) || 1;
+        cloud.set([tmp[0], tmp[1], tmp[2], p[4], p[5], p[6], p[7], p[8][0], p[8][1], p[8][2],
+                   cellU[u] / ul, cellU[u + 1] / ul, cellU[u + 2] / ul, p[9]], j * F);
+      });
+      // ---- overcast deck: smooth coverage from the radar, two sheets ----
+      const sm = blur(blur(Float32Array.from(grid)));
+      const lo = CONFIG.cloudMinDbz;
+      const sstep = (e0, e1, x) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
+      const N = W * H, deck = new Float32Array(N * 2 * 7), cover = new Float32Array(N);
+      for (let i = 0; i < N; i++) {
+        const v = sm[i];
+        const cv = sstep(lo - 4, lo + 10, v), heavy = Math.min(1, Math.max(0, (v - 15) / 35));
+        cover[i] = cv;
+        const col = i % W, row = (i / W) | 0;
+        // underside: flat, darker where rain is heavier
+        let o = i * 7;
+        cellPoint(i, 0, 0, CONFIG.cloudBaseM + (1 - cv) * 150, deck, o);
+        deck[o + 3] = cv; deck[o + 4] = 0.6 - 0.32 * heavy; deck[o + 5] = col; deck[o + 6] = row;
+        // top: rises with rain intensity, lighter (sunlit)
+        o = (N + i) * 7;
+        cellPoint(i, 0, 0, CONFIG.cloudBaseM + 300 + cv * 400 + heavy * CONFIG.cloudDeckTopM, deck, o);
+        deck[o + 3] = cv; deck[o + 4] = 0.8 - 0.3 * heavy; deck[o + 5] = col; deck[o + 6] = row;
+      }
+      const idxB = [], idxT = [];
+      for (let r = 0; r < H - 1; r++) for (let c = 0; c < W - 1; c++) {
+        const a = r * W + c, b = a + 1, e = a + W, f = e + 1;
+        if (volumetric || Math.max(cover[a], cover[b], cover[e], cover[f]) < 0.02) continue;
+        idxB.push(a, e, b, b, e, f);
+        idxT.push(a + N, e + N, b + N, b + N, e + N, f + N);
+      }
+      const deckIdx = new Uint32Array(idxB.length + idxT.length);
+      deckIdx.set(idxB, 0); deckIdx.set(idxT, idxB.length);
+
+      skyNode.setData({ rain: rain.subarray(0, streaks * 20), rainVerts: streaks * 2,
+                        cloud, clouds: puffs.length, origin: Array.from(skyOrigin),
+                        deck, deckIdx, deckBottomCount: idxB.length, deckTopCount: idxT.length });
+    }
+
+    // ---------- Show a frame ----------
+    let shownTime = null;
+    async function showFrame(t) {
+      if (!frames.length) return;
+      // snap to nearest real frame
+      t = frames.reduce((a, b) => Math.abs(b - t) < Math.abs(a - t) ? b : a);
+      shownTime = t;
+      shownIsForecast = fcst.has(t);
+      const clock = new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+      if (shownIsForecast) {
+        const ahead = Math.round((t - latestObs) / 60e3), hh = Math.floor(ahead / 60), mm = ahead % 60;
+        $frame.textContent = `Forecast ${clock}  (+${hh ? hh + "h " : ""}${mm ? mm + "m" : ""})`.replace(" )", ")");
+        $frame.style.color = "#f2b65a";
+        setTileFrame(`hrrr::REFD-F${pad(fcst.get(t), 4)}-${utcStamp(hrrrInit)}`);
+      } else {
+        if (useBackup) setTileFrame("ridge::USCOMP-N0Q-" + utcStamp(t));
+        else flat.timeExtent = { start: new Date(t - 240e3), end: new Date(t + 60e3) };
+        $frame.textContent = clock + (t === latestObs ? "  (now)" : "");
+        $frame.style.color = "";
+      }
+      updateFlat();
+      try {
+        const f = await buildFrame(t);
+        if (shownTime !== t) return;   // user moved on while loading
+        storms.removeAll();
+        storms.addMany(f.graphics);
+        buildSky(f.grid);
+        applyWeather();
+      } catch (e) {
+        if (e.message === "stale") return;
+        console.error(e);
+        setStatus("3D storms unavailable: " + (e.message || e));
+      }
+    }
+
+    // Move the 3D storm area to wherever you're looking
+    function followView() {
+      if (!CONFIG.followView || !view.center) return;
+      const lon = view.center.longitude, lat = view.center.latitude;
+      const w = ext.xmax - ext.xmin, h = ext.ymax - ext.ymin;
+      const inside = lon > ext.xmin + w * 0.2 && lon < ext.xmax - w * 0.2 &&
+                     lat > ext.ymin + h * 0.2 && lat < ext.ymax - h * 0.2;
+      if (inside) return;
+      ext.xmin = lon - w / 2; ext.xmax = lon + w / 2;
+      ext.ymin = lat - h / 2; ext.ymax = lat + h / 2;
+      extGen++;
+      cache.clear();
+      precomputeCells();
+      if (shownTime !== null) showFrame(shownTime);
+      prefetch();
+    }
+
+    // Weather follows the radar at the spot you're looking at (center of the view).
+    function radarNear(lon, lat, radiusCells) {
+      const f = cache.get(shownTime);
+      if (!f || lon < ext.xmin || lon > ext.xmax || lat < ext.ymin || lat > ext.ymax) return { here: 0, near: 0 };
+      const c0 = Math.floor((lon - ext.xmin) / dx), r0 = Math.floor((ext.ymax - lat) / dy);
+      let here = f.grid[r0 * W + c0] || 0, near = 0;
+      for (let r = r0 - radiusCells; r <= r0 + radiusCells; r++) {
+        for (let c = c0 - radiusCells; c <= c0 + radiusCells; c++) {
+          if (r >= 0 && r < H && c >= 0 && c < W) near = Math.max(near, f.grid[r * W + c]);
+        }
+      }
+      return { here, near };
+    }
+    let lastWeather = "";
+    function applyWeather() {
+      if (!CONFIG.autoWeather || !view.camera) return;
+      // Full-screen rain only when the camera itself is low and under radar rain.
+      // From higher up, the localized rain streaks show where it's raining instead.
+      const cam = view.camera.position;
+      const low = cam.z < CONFIG.screenRainBelowM;
+      const spot = low ? cam : view.center;
+      const { here, near } = radarNear(spot.longitude, spot.latitude, 3);
+      const LR = CONFIG.lightRainDbz;
+      const kind = !low ? (near >= LR ? "cloudy" : "sunny") :
+        here >= 30 ? "heavy" : here >= 20 ? "rain" : here >= LR ? "light" :
+        near >= LR ? "cloudy" : "sunny";
+      if (kind === lastWeather) return;
+      lastWeather = kind;
+      try {
+        view.environment.weather =
+          kind === "heavy"  ? new RainyWeather({ cloudCover: 0.9, precipitation: 0.8 }) :
+          kind === "rain"   ? new RainyWeather({ cloudCover: 0.7, precipitation: 0.4 }) :
+          kind === "light"  ? new RainyWeather({ cloudCover: 0.6, precipitation: 0.15 }) :
+          kind === "cloudy" ? new CloudyWeather({ cloudCover: 0.6 }) :
+                              new SunnyWeather({ cloudCover: 0.2 });
+      } catch (e) { /* weather needs a global scene; ignore otherwise */ }
+    }
+    reactiveUtils.when(() => view.stationary, applyWeather);
+
+    // ---------- Time slider ----------
+    const slider = new TimeSlider({
+      container: "sliderDiv", mode: "instant", loop: true,
+      playRate: CONFIG.playRateMs, timeVisible: true
+    });
+    reactiveUtils.watch(() => slider.timeExtent, (te) => { if (te && te.end) showFrame(te.end.getTime()); });
+
+    async function refresh(first) {
+      const latestBefore = latestObs;
+      const playing = slider.viewModel?.state === "playing", keep = shownTime;
+      const wasAtLatest = !playing && keep === latestBefore;    // only follow "now" if that's what is showing
+      const t = await loadFrameTimes();
+      if (!t.length) { setStatus("No radar frames returned by NOAA."); return; }
+      latestObs = t[t.length - 1];
+      const f = await loadForecastTimes(latestObs);
+      frames = t.concat(f);
+      for (const k of [...cache.keys()]) if (!frames.includes(k)) cache.delete(k);
+      const start = new Date(frames[0]), end = new Date(frames[frames.length - 1]);
+      slider.fullTimeExtent = { start, end };
+      slider.stops = { dates: frames.map((x) => new Date(x)) };
+      if (first || (wasAtLatest && latestObs !== latestBefore)) {
+        slider.timeExtent = { start: new Date(latestObs), end: new Date(latestObs) };   // open on "now"
+      } else if (keep !== null && !playing) {
+        const at = frames.reduce((a, b) => Math.abs(b - keep) < Math.abs(a - keep) ? b : a);
+        slider.timeExtent = { start: new Date(at), end: new Date(at) };
+        showFrame(at);
+      }
+      const runTxt = hrrrInit ? ` · forecast run ${new Date(hrrrInit).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "";
+      setStatus(`${useBackup ? "NOAA radar is behind, using backup · " : ""}${t.length} past + ${f.length} forecast frames · updated ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}${runTxt}`);
+      prefetch();
+    }
+
+    // Build all frames in the background so playback is smooth.
+    let prefetching = false;
+    async function prefetch() {
+      if (prefetching) return;
+      prefetching = true;
+      while (true) {
+        const gen = extGen;
+        // build frames nearest "now" first, working out into the past and the forecast
+        const order = [...frames].sort((a, b) => Math.abs(a - latestObs) - Math.abs(b - latestObs));
+        let moved = false;
+        const worker = async () => {                    // four at a time, so a slow picture doesn't hold up the rest
+          while (order.length && !moved) {
+            const ft = order.shift();
+            if (cache.has(ft)) continue;
+            try { await buildFrame(ft); }
+            catch (e) { if (e.message !== "stale") console.warn("Skipped one radar frame", e); }
+            if (gen !== extGen) moved = true;
+          }
+        };
+        await Promise.all([worker(), worker(), worker(), worker()]);
+        if (moved) continue;                            // storm area moved: start over
+        break;
+      }
+      prefetching = false;
+    }
+
+    await refresh(true).catch((e) => { console.error(e); $frame.textContent = "Radar unavailable"; setStatus("Trying again every few minutes."); });
+    setInterval(() => refresh(false).catch((e) => console.warn("Refresh failed, will retry", e)), CONFIG.refreshMinutes * 60e3);
+    reactiveUtils.when(() => view.stationary, followView);
+    followView();
+
+    // ---------- Weather at each SCGC site: Now and Forecast ----------
+    const portalLayer = (id) => new FeatureLayer({ portalItem: { id } });
+    const el = (id) => document.getElementById(id), $site = el("site");
+    let sitesNow = new Map(), sitesNext = new Map(), sitePicked = null, siteTab = "now", siteErr = {};
+    let nowLayer = null, nextLayer = null;
+    function setSiteOpen(open) { $site.classList.toggle("closed", !open); el("siteHide").textContent = open ? "Hide" : "Show"; }
+    setSiteOpen(window.innerWidth > 700);
+    el("siteHide").onclick = () => setSiteOpen($site.classList.contains("closed"));
+    document.querySelectorAll("#siteTabs button").forEach((b) => {
+      b.onclick = () => {
+        siteTab = b.dataset.tab;
+        document.querySelectorAll("#siteTabs button").forEach((x) => x.setAttribute("aria-selected", String(x === b)));
+        drawSite();
+      };
+    });
+
+    async function readSites(layer) {
+      await layer.load();
+      const res = await layer.queryFeatures({ where: "1=1", outFields: ["*"], returnGeometry: true, outSpatialReference: { wkid: 4326 } });
+      return new Map(res.features.map((f) => {
+        const a = { lon: f.geometry.x, lat: f.geometry.y };
+        for (const k in f.attributes) a[k.toLowerCase()] = f.attributes[k];
+        return [String(a.scgc_id), a];
+      }));
+    }
+    async function loadSites() {
+      nowLayer ??= portalLayer(CONFIG.sitesItemId);
+      nextLayer ??= CONFIG.siteForecastItemId ? portalLayer(CONFIG.siteForecastItemId) : null;
+      const [a, b] = await Promise.allSettled([readSites(nowLayer), nextLayer ? readSites(nextLayer) : new Map()]);
+      siteErr = { now: a.status === "rejected", forecast: b.status === "rejected" };
+      if (siteErr.now) { console.error("Site weather failed", a.reason); if (nowLayer.loadStatus === "failed") nowLayer = null; } else sitesNow = a.value;
+      if (siteErr.forecast) { console.error("Site forecast failed", b.reason); if (nextLayer.loadStatus === "failed") nextLayer = null; } else sitesNext = b.value;
+      const all = sitesNow.size ? sitesNow : sitesNext;
+      $site.style.display = "block";
+      if (el("sitePick").options.length !== all.size) {
+        el("sitePick").replaceChildren(...[...all.values()]
+          .sort((x, y) => (y.scgc_id === CONFIG.startSite) - (x.scgc_id === CONFIG.startSite) || String(x.scgc_id).localeCompare(y.scgc_id, undefined, { numeric: true }))
+          .map((x) => new Option([x.scgc_id, x.farm].filter(Boolean).join(" \u00b7 "), x.scgc_id)));
+      }
+      if (!all.has(sitePicked)) sitePicked = all.has(CONFIG.startSite) ? CONFIG.startSite : [...all.keys()][0] ?? null;
+      if (sitePicked !== null) el("sitePick").value = sitePicked;
+      drawSite();
+    }
+
+    // ---- National Weather Service: daily forecast and fire weather, by county ----
+    let nwsLayer = null, nwsRows = [], nwsErr = false, county = null;
+    async function findNwsTable() {
+      const portal = new Portal({ url: CONFIG.portalUrl });
+      await portal.load();
+      const want = (t) => String(t).toLowerCase().replace(/[_\s]+/g, " ").trim();
+      const res = await portal.queryItems({ query: CONFIG.nwsItemId ? `id:${CONFIG.nwsItemId}` : `title:"${CONFIG.nwsTableTitle}" AND type:"Feature Service"`, num: 50 });
+      const items = res.results.filter((i) => i.url && (CONFIG.nwsItemId || want(i.title) === want(CONFIG.nwsTableTitle)));
+      for (const item of items) {
+        const t = new FeatureLayer({ url: /\/\d+$/.test(item.url) ? item.url : item.url.replace(/\/$/, "") + "/0" });
+        try {
+          await t.load();
+          const have = new Set(t.fields.map((f) => f.name.toLowerCase()));
+          if (["kind", "county", "period", "forecast", "mixing_hgt_ft"].every((f) => have.has(f))) return t;
+        } catch (e) { console.warn("Skipped", item.title, e); }
+      }
+      throw new Error(`No table titled "${CONFIG.nwsTableTitle}" is shared with this login`);
+    }
+    async function loadNws() {
+      try {
+        nwsLayer ??= await findNwsTable();
+        const res = await nwsLayer.queryFeatures({ where: "1=1", outFields: ["*"], returnGeometry: false });
+        nwsRows = res.features.map((f) => Object.fromEntries(Object.entries(f.attributes).map(([k, v]) => [k.toLowerCase(), v])))
+          .sort((a, b) => a.seq - b.seq);
+        nwsErr = false;
+        const list = [...new Set(nwsRows.map((x) => x.county).filter(Boolean))].sort();
+        if (!list.includes(county)) county = list.includes(CONFIG.startCounty) ? CONFIG.startCounty : list[0] ?? null;
+        el("countyPick").replaceChildren(...list.map((c) => new Option(c + " County", c)));
+        el("countyPick").value = county;
+      } catch (e) { console.error("NWS forecast failed", e); nwsErr = true; }
+      if (siteTab === "nws" || siteTab === "fire") drawSite();
+    }
+    el("countyPick").onchange = (e) => { county = e.target.value; drawSite(); };
+    const has = (v) => v !== null && v !== undefined && String(v).trim() !== "";
+    function drawNws(body) {
+      const rows = nwsRows.filter((x) => x.county === county && x.kind === (siteTab === "nws" ? "Forecast" : "Fire weather")
+        && (siteTab === "nws" ? has(x.forecast) : has(x.period)));
+      if (!rows.length) return void body.append(node("p", nwsErr
+        ? "The NWS table could not be loaded. Check that NWS Forecast is shared with you." : nwsRows.length ? "Nothing from the NWS for this county right now." : "Loading\u2026", nwsErr ? "warn" : ""));
+      const issued = [...new Set(rows.map((x) => x.issued).filter(has))].join("; ");
+      const old = nwsErr ? " Could not refresh just now; showing the last copy." : "";
+      if (siteTab === "nws") {
+        for (const x of rows) { const d = node("div", undefined, "period"); d.append(node("b", x.period), x.forecast); body.append(d); }
+        body.append(node("p", `National Weather Service${issued ? ", issued " + issued : ""}.${old}`));
+        return;
+      }
+      const LINES = [["Dispersion", "dispersion"], ["Mixing height (ft)", "mixing_hgt_ft"], ["Transport wind", "transport_wind"], ["20 ft wind, AM", "wind_20ft_am"],
+        ["20 ft wind, PM", "wind_20ft_pm"], ["Humidity %", "rh_pct"], ["Temperature", "temp_f"], ["Rain chance %", "precip_chance"], ["Thunder chance %", "thunder_chance"], ["LVORI (fog/smoke)", "lvori"], ["Sky", "sky"]];
+      for (const area of [...new Set(rows.map((x) => x.area))]) {
+        const cols = rows.filter((x) => x.area === area), t = node("table", undefined, "fire"), head = node("tr");
+        head.append(node("th", ""), ...cols.map((x) => node("th", x.period)));
+        t.append(head);
+        for (const [label, key] of LINES) {
+          if (!cols.some((x) => has(x[key]))) continue;
+          const tr = node("tr"); tr.append(node("td", label));
+          for (const x of cols) {
+            const n = has(x.dispersion_num) ? Number(x.dispersion_num) : NaN;
+            tr.append(node("td", has(x[key]) ? String(x[key]) : "\u2013", key === "dispersion" && n <= CONFIG.poorDispersion ? "poor" : ""));
+          }
+          t.append(tr);
+        }
+        body.append(node("h3", area), t);
+      }
+      body.append(node("p", `Red = dispersion ${CONFIG.poorDispersion} or less. Winds in mph. National Weather Service fire weather forecast${issued ? ", issued " + issued : ""}.${old}`));
+    }
+
+    const node = (tag, text, cls) => { const n = document.createElement(tag); if (text !== undefined) n.textContent = text; if (cls) n.className = cls; return n; };
+    const inch = (v) => v == null ? "\u2013" : Number(v).toFixed(2) + '"', deg = (v) => v == null ? "\u2013" : Math.round(v) + "\u00b0";
+    function drawSite() {
+      const body = el("siteBody"), a = sitesNow.get(sitePicked), f = sitesNext.get(sitePicked);
+      body.replaceChildren();
+      const byCounty = siteTab === "nws" || siteTab === "fire";
+      el("sitePick").hidden = byCounty; el("countyPick").hidden = !byCounty;
+      if (byCounty) return drawNws(body);
+      const table = node("table"), row = (...cells) => { const tr = node("tr"); tr.append(...cells); table.append(tr); };
+      if (siteTab === "now") {
+        if (!a) return void body.append(node("p", siteErr.now ? "Site weather could not be loaded. Check that the layer is shared with you." : "No current weather for this site.", "warn"));
+        body.append(node("div", deg(a.temp_now_f), "big"));
+        row(node("td", "High / low today"), node("td", deg(a.high_today_f) + " / " + deg(a.low_today_f)));
+        row(node("td", "Wind"), node("td", a.wind_mph == null ? "\u2013" : `${a.wind_dir || ""} ${Math.round(a.wind_mph)} mph, gusts ${a.gust_mph == null ? "\u2013" : Math.round(a.gust_mph)}`));
+        for (const [label, key] of [["Rain, last hour", "rain_1hr_in"], ["Rain today", "rain_today_in"], ["Rain yesterday", "rain_prevday_in"],
+                                    ["Rain, last 48 hours", "rain_48hr_in"], ["Rain, last 7 days", "rain_7day_in"]])
+          row(node("td", label), node("td", inch(a[key]), a[key] >= 0.25 ? "wet" : ""));
+        body.append(table, node("p", "Rain through " + (a.rain_asof || "unknown") + "."));
+      } else {
+        if (!f || !f.fc_updated) return void body.append(node("p", siteErr.forecast ? "The forecast could not be loaded. Check that SCGC_Site_Forecast is shared with you." : "No forecast for this site yet.", "warn"));
+        let total = 0;
+        for (let i = 0; i < 7; i++) {
+          const day = node("td", f["day" + i]); day.append(node("small", f["sky" + i] || ""));
+          const rain = f["rain" + i]; total += rain || 0;
+          row(day, node("td", deg(f["hi" + i]) + " / " + deg(f["lo" + i])), node("td", inch(rain), rain >= 0.25 ? "wet" : ""), node("td", f["wind" + i] || "\u2013"));
+        }
+        body.append(node("div", total.toFixed(2) + '" next 7 days', "big"), table,
+          node("p", `High / low, rain, and strongest wind (mph). Google WeatherNext, experimental, for the 6-mile square around the site. Updated ${f.fc_updated}.`));
+      }
+    }
+    function pickSite(id, fly) {
+      sitePicked = id; el("sitePick").value = id; setSiteOpen(true);
+      if (siteTab === "nws" || siteTab === "fire") document.querySelector('#siteTabs [data-tab="now"]').click(); else drawSite();
+      const a = sitesNow.get(id) || sitesNext.get(id);
+      if (fly && a) view.goTo({ center: [a.lon, a.lat], tilt: view.camera.tilt, heading: view.camera.heading }).catch(() => {});
+    }
+    el("sitePick").onchange = (e) => pickSite(e.target.value, true);
+    // Clicking a site dot picks it here, in place of its pop-up. Other layers keep their pop-ups.
+    const siteDots = scene.allLayers.filter((l) => [CONFIG.sitesItemId, CONFIG.siteForecastItemId].includes(l.portalItem?.id));
+    siteDots.forEach((l) => { l.popupEnabled = false; });
+    view.on("click", async (ev) => {
+      const { results } = await view.hitTest(ev, { include: siteDots.toArray() }).catch(() => ({ results: [] }));
+      const g = results.find((x) => x.graphic?.geometry)?.graphic.geometry;
+      if (!g) return;
+      const lon = g.longitude, lat = g.latitude, all = [...(sitesNow.size ? sitesNow : sitesNext).values()];
+      if (!all.length) return;
+      const hit = all.reduce((x, y) => Math.hypot(y.lon - lon, y.lat - lat) < Math.hypot(x.lon - lon, x.lat - lat) ? y : x);
+      pickSite(String(hit.scgc_id), false);
+    });
+    loadSites(); loadNws();
+    setInterval(() => { loadSites(); loadNws(); }, CONFIG.refreshMinutes * 60e3);
+
+    // ---------- Field labels, and no pop-ups on fields ----------
+    const hasFieldName = (l) => l.fields?.some((f) => f.name.toUpperCase() === "FIELD_NAME");
+    scene.allLayers.forEach((l) => {
+      if (l.type === "map-image") {
+        l.load().then(() => l.allSublayers.forEach((x) => { if (/field|row/i.test(x.title || "")) x.popupEnabled = false; })).catch(() => {});
+      } else if (l.type === "feature" && !siteDots.includes(l)) {
+        l.load().then(() => {
+          if (l.geometryType !== "point" && (hasFieldName(l) || /field|row/i.test(l.title || ""))) {
+            l.popupEnabled = false;
+            l.labelsVisible = false;                    // the label layer below takes over
+          }
+        }).catch(() => {});
+      }
+    });
+    let fieldLabels = null, nearLabels = null, refreshNearLabels = () => {};
+    async function setupFieldLabels() {
+      if (!CONFIG.fieldsItemId) return;
+      const layer = portalLayer(CONFIG.fieldsItemId);
+      await layer.load();
+      const name = layer.fields.find((f) => f.name.toUpperCase() === CONFIG.fieldLabelField.toUpperCase())?.name;
+      if (!name) throw new Error(`The fields layer has no ${CONFIG.fieldLabelField} attribute`);
+      Object.assign(layer, {
+        title: "Field labels", popupEnabled: false, legendEnabled: false, outFields: [name],
+        minScale: CONFIG.fieldLabelsCloserThan, maxScale: CONFIG.fieldLabelsFollowCloserThan,
+        elevationInfo: { mode: "relative-to-ground", offset: CONFIG.fieldLabelHeightM }, visible: document.getElementById("labelBtn").classList.contains("on"),
+        renderer: { type: "simple", symbol: { type: "polygon-3d", symbolLayers: [{ type: "fill", material: { color: [0, 0, 0, 0] }, outline: { color: [255, 255, 255, 0.45], size: 0.8 } }] } },
+        labelsVisible: true,
+        labelingInfo: [{
+          labelExpressionInfo: { expression: `$feature["${name}"]` },
+          symbol: { type: "label-3d", symbolLayers: [{ type: "text", material: { color: "white" }, size: 9.5,
+            font: { family: "sans-serif", weight: "bold" }, halo: { color: [0, 0, 0, 0.85], size: 1.2 } }] }
+        }]
+      });
+      scene.add(layer);
+      fieldLabels = layer;
+
+      // Zoomed in close: find which fields are on screen and label the visible part of each.
+      const near = nearLabels = new GraphicsLayer({
+        title: "Field labels (close)", listMode: "hide",
+        elevationInfo: { mode: "relative-to-ground", offset: CONFIG.fieldLabelHeightM }
+      });
+      scene.add(near);
+      let turn = 0, known = null;
+      async function placeNearLabels() {
+        const mine = ++turn, on = el("labelBtn").classList.contains("on");
+        if (!on || !(view.scale < CONFIG.fieldLabelsFollowCloserThan)) { near.removeAll(); return; }
+        // look at a grid of spots on the screen, skipping the ones behind the panels
+        const cover = ["panel", "site", "sliderDiv"].map((id) => el(id).getBoundingClientRect()), home = view.container.getBoundingClientRect();
+        const spots = [], nx = 18, ny = 12;
+        for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
+          const x = (i + 0.5) / nx * view.width, y = (j + 0.5) / ny * view.height, px = x + home.left, py = y + home.top;
+          if (cover.some((c) => px > c.left - 8 && px < c.right + 8 && py > c.top - 8 && py < c.bottom + 8)) continue;
+          const at = view.toMap({ x, y });
+          if (at && at.distance(view.center) < 15000) spots.push({ x, y, at });
+        }
+        if (!spots.length) { near.removeAll(); return; }
+        const xs = spots.map((q) => q.at.x), ys = spots.map((q) => q.at.y);
+        const box = { xmin: Math.min(...xs), xmax: Math.max(...xs), ymin: Math.min(...ys), ymax: Math.max(...ys) };
+        const inside = known && box.xmin >= known.xmin && box.xmax <= known.xmax && box.ymin >= known.ymin && box.ymax <= known.ymax;
+        if (!inside) {
+          const mx = (box.xmax - box.xmin) * 0.4 + 200, my = (box.ymax - box.ymin) * 0.4 + 200;
+          const want = { xmin: box.xmin - mx, xmax: box.xmax + mx, ymin: box.ymin - my, ymax: box.ymax + my };
+          const res = await layer.queryFeatures({
+            geometry: { type: "extent", ...want, spatialReference: view.spatialReference }, spatialRelationship: "intersects",
+            outFields: [name], returnGeometry: true, outSpatialReference: view.spatialReference
+          });
+          if (mine !== turn) return;                       // the view moved again while loading
+          known = { ...want, fields: res.features };
+        }
+        const out = [];
+        for (const f of known.fields) {
+          const seen = spots.filter((q) => f.geometry.contains(q.at));
+          if (!seen.length || f.attributes[name] == null) continue;
+          const cx = seen.reduce((t, q) => t + q.x, 0) / seen.length, cy = seen.reduce((t, q) => t + q.y, 0) / seen.length;
+          const best = seen.reduce((a, b) => Math.hypot(b.x - cx, b.y - cy) < Math.hypot(a.x - cx, a.y - cy) ? b : a);
+          out.push(new Graphic({
+            geometry: { type: "point", x: best.at.x, y: best.at.y, spatialReference: view.spatialReference },
+            symbol: { type: "point-3d", symbolLayers: [{ type: "text", text: String(f.attributes[name]), material: { color: "white" }, size: 12,
+              font: { family: "sans-serif", weight: "bold" }, halo: { color: [0, 0, 0, 0.85], size: 1.5 } }] }
+          }));
+        }
+        near.removeAll();
+        near.addMany(out);
+      }
+      refreshNearLabels = () => placeNearLabels().catch((e) => console.warn("Close-up field labels failed", e));
+      reactiveUtils.when(() => view.stationary, refreshNearLabels, { initial: true });
+    }
+    setupFieldLabels().catch((e) => { console.error("Field labels failed", e); el("labelBtn").textContent = "Field labels unavailable"; el("labelBtn").disabled = true; });
+    el("labelBtn").onclick = () => {
+      const on = el("labelBtn").classList.toggle("on");
+      el("labelBtn").setAttribute("aria-pressed", String(on));
+      if (fieldLabels) fieldLabels.visible = on;
+      refreshNearLabels();
+    };
+
+    // ---------- Standing water on fields with >= 1 in today ----------
+    const $water = document.getElementById("waterStatus");
+    scene.allLayers.forEach((l) => { if (l.type === "feature") l.refreshInterval = CONFIG.refreshMinutes; });
+
+    async function allFeatures(layer, opts) {
+      const out = [];
+      const page = layer.capabilities?.query?.maxRecordCount || 1000;
+      for (let start = 0; ; start += page) {
+        const q = layer.createQuery();
+        Object.assign(q, opts, { start, num: page });
+        const res = await layer.queryFeatures(q);
+        out.push(...res.features);
+        if (!res.exceededTransferLimit || !res.features.length) break;
+      }
+      return out;
+    }
+
+    async function setupWater() {
+      // Gauge layers
+      const gauges = CONFIG.gaugeItemIds.map((id) => new FeatureLayer({ portalItem: { id } }));
+      await Promise.all(gauges.map((g) => g.load()));
+
+      // Field polygons: from config, or the polygon layer in the scene with FIELD_NAME
+      let fields;
+      if (CONFIG.fieldsItemId) {
+        fields = new FeatureLayer({ portalItem: { id: CONFIG.fieldsItemId } });
+      } else {
+        const cands = scene.allLayers.filter((l) => l.type === "feature");
+        await Promise.all(cands.map((l) => l.load().catch(() => null)));
+        fields = cands.find((l) => l.geometryType === "polygon" &&
+          l.fields?.some((f) => f.name.toUpperCase() === "FIELD_NAME"));
+      }
+      if (!fields) { $water.textContent = "No field polygon layer found in the scene."; return null; }
+      await fields.load();
+
+      const shallow = new FeatureLayer({
+        url: fields.url, layerId: fields.layerId, title: "Standing water (1–2 in)",
+        definitionExpression: "1=0", popupEnabled: false, legendEnabled: false,
+        elevationInfo: { mode: "relative-to-ground", offset: CONFIG.waterDepthM },
+        renderer: { type: "simple", symbol: { type: "polygon-3d", symbolLayers: [{
+          type: "water", color: "#5b6b4f", waveStrength: "calm", waterbodySize: "small", waveDirection: 250 }] } }
+      });
+      const deep = new FeatureLayer({
+        url: fields.url, layerId: fields.layerId, title: "Standing water (2+ in)",
+        definitionExpression: "1=0", popupEnabled: false, legendEnabled: false,
+        elevationInfo: { mode: "relative-to-ground", offset: CONFIG.deepWaterDepthM },
+        renderer: { type: "simple", symbol: { type: "polygon-3d", symbolLayers: [{
+          type: "water", color: "#3d5a63", waveStrength: "rippled", waterbodySize: "small", waveDirection: 250 }] } }
+      });
+      [shallow, deep].forEach((l) => { l.minScale = 0; l.maxScale = 0; });
+      scene.addMany([shallow, deep]);
+
+      // Cane rows layer in the scene (polyline layer with FIELD_NAME)
+      const lines = scene.allLayers.filter((l) => l.type === "feature");
+      await Promise.all(lines.map((l) => l.load().catch(() => null)));
+      const rows = lines.find((l) => l.geometryType === "polyline" &&
+        l.fields?.some((f) => f.name.toUpperCase() === "FIELD_NAME"));
+      const rowsField = rows?.fields.find((f) => f.name.toUpperCase() === "FIELD_NAME").name;
+      const rowsBaseExpr = rows?.definitionExpression || "";
+      // Speed: only draw the 749k cane rows when zoomed in close
+      if (rows && CONFIG.rowsVisibleCloserThan) {
+        if (!rows.minScale || rows.minScale > CONFIG.rowsVisibleCloserThan) rows.minScale = CONFIG.rowsVisibleCloserThan;
+      }
+
+      // Field centers (once)
+      const oid = fields.objectIdField;
+      const nameField = fields.fields.find((f) => f.name.toUpperCase() === "FIELD_NAME")?.name;
+      let centers;
+      try {
+        const feats = await allFeatures(fields, {
+          where: "1=1", outFields: [oid, nameField].filter(Boolean), returnGeometry: false, returnCentroid: true,
+          outSpatialReference: { wkid: 4326 }
+        });
+        centers = feats.filter((f) => f.attributes.centroid || f.geometry?.centroid)
+          .map((f) => {
+            const c = f.attributes.centroid || f.geometry.centroid;
+            return { id: f.attributes[oid], name: f.attributes[nameField], lon: c.x, lat: c.y };
+          });
+        if (!centers.length) throw new Error("no centroids");
+      } catch (e) {
+        const feats = await allFeatures(fields, {
+          where: "1=1", outFields: [oid, nameField].filter(Boolean), returnGeometry: true,
+          maxAllowableOffset: 0.0005, outSpatialReference: { wkid: 4326 }
+        });
+        centers = feats.map((f) => {
+          const c = f.geometry.extent.center;
+          return { id: f.attributes[oid], name: f.attributes[nameField], lon: c.x, lat: c.y };
+        });
+      }
+      return { gauges, fields, shallow, deep, centers, oid, rows, rowsField, rowsBaseExpr };
+    }
+
+    const kmBetween = (lon1, lat1, lon2, lat2) => {
+      const kx = 111.32 * Math.cos((lat1 + lat2) / 2 * Math.PI / 180);
+      return Math.hypot((lon2 - lon1) * kx, (lat2 - lat1) * 110.57);
+    };
+
+    async function updateWater(w) {
+      if (!w) return;
+      const pts = [], missing = new Set();
+      for (const g of w.gauges) {
+        // use the first set of rain fields this layer actually has
+        const find = (want) => g.fields.find((f) => f.name.toLowerCase() === want.toLowerCase())?.name;
+        let rfs = null;
+        for (const set of CONFIG.rainFieldSets) {
+          const names = set.map(find);
+          if (names.every(Boolean)) { rfs = names; break; }
+        }
+        if (!rfs) { missing.add(`48-hr rain (${g.title})`); continue; }
+        const feats = await allFeatures(g, {
+          where: rfs.map((r) => `${r} IS NOT NULL`).join(" OR "), outFields: rfs,
+          returnGeometry: true, outSpatialReference: { wkid: 4326 }
+        });
+        feats.forEach((f) => {
+          const total = rfs.reduce((s, r) => s + (Number(f.attributes[r]) || 0), 0);
+          pts.push({ lon: f.geometry.x, lat: f.geometry.y, rain: total });
+        });
+      }
+      if (missing.size) console.warn("Rain fields not found:", [...missing].join(", "));
+      const shallowIds = [], deepIds = [], wetNames = [];
+      for (const c of w.centers) {
+        // inverse-distance weighting of the gauges within range
+        let num = 0, den = 0;
+        for (const p of pts) {
+          if (!isFinite(p.rain)) continue;
+          const d = kmBetween(c.lon, c.lat, p.lon, p.lat);
+          if (d > CONFIG.gaugeRadiusKm) continue;
+          const wgt = 1 / Math.max(d, 0.3) ** 2;
+          num += wgt * p.rain; den += wgt;
+        }
+        if (!den) continue;
+        const rain = num / den;
+        if (rain >= CONFIG.deepWaterInches) deepIds.push(c.id);
+        else if (rain >= CONFIG.waterInches) shallowIds.push(c.id);
+        else continue;
+        if (c.name) wetNames.push(String(c.name).replace(/'/g, "''"));
+      }
+      const expr = (ids) => ids.length ? `${w.oid} IN (${ids.join(",")})` : "1=0";
+      w.shallow.definitionExpression = expr(shallowIds);
+      w.deep.definitionExpression = expr(deepIds);
+      w.wetNames = wetNames;
+      applyRowsFilter(w);
+      $water.textContent = `${shallowIds.length + deepIds.length} fields ≥ ${CONFIG.waterInches} in ${CONFIG.rainWindowLabel}` +
+        (missing.size ? ` · missing field: ${[...missing].join(", ")}` : "") +
+        (deepIds.length ? ` (${deepIds.length} ≥ ${CONFIG.deepWaterInches} in)` : "") +
+        ` · ${pts.length} gauges`;
+    }
+
+    // Hide cane rows on flooded fields while water is showing
+    function applyRowsFilter(w) {
+      if (!w || !w.rows || !CONFIG.hideRowsInWater) return;
+      const on = w.shallow.visible && w.wetNames && w.wetNames.length;
+      const parts = [];
+      if (w.rowsBaseExpr) parts.push(`(${w.rowsBaseExpr})`);
+      if (on) parts.push(`${w.rowsField} NOT IN ('${w.wetNames.join("','")}')`);
+      w.rows.definitionExpression = parts.join(" AND ") || null;
+    }
+
+    let water = null;
+    try {
+      water = await setupWater();
+      await updateWater(water);
+      setInterval(() => updateWater(water).catch((e) => console.error(e)), CONFIG.refreshMinutes * 60e3);
+    } catch (e) {
+      console.error("Standing water failed", e);
+      $water.textContent = "Standing water unavailable: " + (e.message || e);
+    }
+    document.getElementById("waterBtn").addEventListener("click", (ev) => {
+      const on = ev.currentTarget.classList.toggle("on");
+      if (water) { water.shallow.visible = on; water.deep.visible = on; applyRowsFilter(water); }
+    });
+
+    // ---------- Mode buttons ----------
+    document.querySelectorAll(".modes button").forEach((b) => {
+      b.addEventListener("click", () => {
+        document.querySelectorAll(".modes button").forEach((x) => x.classList.toggle("on", x === b));
+        const m = b.dataset.mode;
+        flatMode = m !== "3d"; cloudMode = m !== "flat";
+        updateFlat();
+        skyNode.showPaint = m === "both"; skyNode.showRain = CONFIG.rainStreaks && m !== "flat";
+        storms.visible = m !== "flat";
+        skyNode.showClouds = m !== "flat";
+        skyNode.requestRender();
+      });
+    });
+  }
+});
+</script>
+</body>
+</html>
