@@ -49,7 +49,7 @@
   }
   #siteHide { padding: 0 10px; }
   #siteTabs { display: flex; gap: 4px; margin: 8px 0; }
-  #siteTabs button { flex: 1; }
+  #siteTabs button { flex: 1 1 auto; padding: 0 4px; }
   #siteTabs button[aria-selected="true"] { background: #2b7a3d; border-color: #3fa356; color: #fff; }
   #site.closed #siteTabs, #site.closed #siteBody { display: none; }
   #siteBody table { width: 100%; border-collapse: collapse; }
@@ -70,6 +70,25 @@
   #siteBody .fire th { padding: 3px 0 3px 6px; text-align: right; font-weight: 600; vertical-align: bottom; }
   #siteBody .fire td { padding-left: 6px; }
   #siteBody .fire td:first-child { padding-left: 0; color: #b4babd; }
+  #siteBody .rainline { border-left: 4px solid #5d676d; padding: 2px 0 2px 10px; margin: 2px 0 8px; }
+  #siteBody .rainline b { display: block; font-size: 16px; line-height: 1.3; color: #fff; }
+  #siteBody .rainline span { display: block; margin-top: 3px; line-height: 1.4; color: #cdd2d5; }
+  #siteBody .rainline.possible { border-color: #7db8ea; }
+  #siteBody .rainline.likely { border-color: #f2b65a; }
+  #siteBody .rainline.likely b { color: #f2b65a; }
+  #siteBody .hours td { padding: 4px 0; vertical-align: middle; white-space: nowrap; }
+  #siteBody .hours td:first-child { width: 48px; }
+  #siteBody .hours .day td { padding-top: 10px; border-top: 0; font-weight: 600; text-align: left; }
+  #siteBody .hours .pct { width: 40px; padding-left: 8px; }
+  #siteBody .hours .t { width: 34px; } #siteBody .hours .w { width: 52px; font-size: .92em; color: #b4babd; }
+  #siteBody .bar { height: 10px; border-radius: 5px; background: #2b3135; overflow: hidden; }
+  #siteBody .bar i { display: block; height: 100%; border-radius: 5px; background: #5b9bd5; }
+  #siteBody .bar i.likely { background: #f2b65a; }
+  #siteBody .storm, #siteBody .rainline .storm { color: #ff8a80; font-weight: 600; }
+  #siteBody .more { width: 100%; min-height: 36px; margin-top: 8px; border: 1px solid #555; border-radius: 5px; background: #222; color: #eee; font: inherit; cursor: pointer; }
+  .phone #siteBody .more { min-height: 44px; }
+  #siteSum em { display: block; font-style: normal; font-weight: 600; color: #fff; }
+  #siteSum em.likely { color: #f2b65a; }
   #siteBody .poor { color: #ff8a80; font-weight: 700; }
   #signIn {
     position: absolute; inset: 0; z-index: 20; display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -106,7 +125,16 @@
   .phone.bare:not(.pop) #showAll { display: block; right: calc(12px + env(safe-area-inset-right)); bottom: calc(16px + env(safe-area-inset-bottom)); }
 
   /* ---- Phones: slim bar on top, weather sheet and play bar at the bottom ---- */
-  #moreBtn, #player, #siteSum { display: none; }
+  #moreBtn, #player, #siteSum, #tilt { display: none; }
+  .phone #tilt {
+    position: absolute; z-index: 4; right: calc(8px + env(safe-area-inset-right)); top: calc(138px + env(safe-area-inset-top)); width: 48px;
+    display: flex; flex-direction: column; border-radius: 24px; overflow: hidden; background: rgba(20, 24, 27, 0.92); box-shadow: 0 2px 8px rgba(0,0,0,.4);
+  }
+  #tilt button { height: 48px; padding: 0; border: 0; background: none; color: #eee; font: inherit; font-size: 15px; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  .phone #tilt button { touch-action: none; }
+  #tilt button:active { background: #2b7a3d; }
+  #tiltFlip { font-weight: 700; border-block: 1px solid #3a4045 !important; }
+  .phone.pop #tilt { display: none; }
   .phone { overscroll-behavior: none; }
   .phone button, .phone select, .phone input { touch-action: manipulation; }
   .phone #sliderDiv { display: none; }
@@ -157,6 +185,9 @@
     .phone #panel.open { max-height: calc(100% - 100px); overflow: auto; }
     .phone #site { left: auto; width: 330px; max-height: calc(100% - 96px); }
     .phone .esri-ui .esri-ui-top-left { top: 0; }
+    .phone #tilt { top: calc(8px + env(safe-area-inset-top)); right: calc(62px + env(safe-area-inset-right)); width: auto; flex-direction: row; }
+    .phone #tilt button { width: 48px; }
+    #tiltFlip { border-block: 0 !important; }
   }
 </style>
 </head>
@@ -185,7 +216,8 @@
   <div id="siteTop"><select id="sitePick" aria-label="Site"></select><select id="countyPick" aria-label="County" hidden></select><button id="siteHide">Hide</button></div>
   <div id="siteTabs" role="tablist">
     <button role="tab" data-tab="now" aria-selected="true">Now</button>
-    <button role="tab" data-tab="forecast" aria-selected="false">Forecast</button>
+    <button role="tab" data-tab="hourly" aria-selected="false">Hourly</button>
+    <button role="tab" data-tab="forecast" aria-selected="false">7-day</button>
     <button role="tab" data-tab="nws" aria-selected="false">NWS</button>
     <button role="tab" data-tab="fire" aria-selected="false">Fire</button>
   </div>
@@ -195,6 +227,11 @@
 <button id="timeFold" class="fold" aria-expanded="true">Hide time bar</button>
 <button id="showAll">Show panels</button>
 <button id="popClose">Close pop-up</button>
+<div id="tilt" role="group" aria-label="Tilt the map">
+  <button id="tiltMore" aria-label="Tilt toward the horizon">&#9650;</button>
+  <button id="tiltFlip" aria-label="Switch between 3D and straight down">3D</button>
+  <button id="tiltLess" aria-label="Tilt toward straight down">&#9660;</button>
+</div>
 <div id="player">
   <button id="playBtn" aria-label="Play">&#9654;</button>
   <div id="playWrap"><input id="playRange" type="range" min="0" max="1" step="1" value="0" aria-label="Radar time"><div id="playEnds"><span></span><span></span><span></span></div></div>
@@ -230,6 +267,12 @@ const CONFIG = {
   sitesItemId: "fe7a02ffd02d42f09e291ea528e62572",         // scgc_sites_rainfall: rain, temperature and wind now
   siteForecastItemId: "724df89dd22944e98f42ab278112d779",  // SCGC_Site_Forecast: next 7 days
   startSite: "SCGC Yard",
+
+  // ---- Hourly tab: when will it rain? (NWS hourly forecast, plus the radar forecast at the site) ----
+  rainLikely: 50,                  // chance of rain (%) called "likely"
+  rainPossible: 30,                // chance of rain (%) called "possible"
+  radarRainDbz: 20,                // radar this strong or stronger counts as rain
+  radarNearMiles: 3,               // within this distance of the site
 
   // ---- National Weather Service daily forecast and fire weather (same table the dashboard uses) ----
   nwsTableTitle: "NWS Forecast",   // found by this title in the portal
@@ -1758,9 +1801,138 @@ require([
           .sort((x, y) => (y.scgc_id === CONFIG.startSite) - (x.scgc_id === CONFIG.startSite) || String(x.scgc_id).localeCompare(y.scgc_id, undefined, { numeric: true }))
           .map((x) => new Option([x.scgc_id, x.farm].filter(Boolean).join(" \u00b7 "), x.scgc_id)));
       }
+      if (sitePicked === null) try { sitePicked = localStorage.getItem("scgcSite"); } catch (e) {}      // the site used last time
       if (!all.has(sitePicked)) sitePicked = all.has(CONFIG.startSite) ? CONFIG.startSite : [...all.keys()][0] ?? null;
       if (sitePicked !== null) el("sitePick").value = sitePicked;
       drawSite();
+    }
+
+    // ---- Hourly: when will it rain at this site? ----
+    const hourly = new Map();                    // site -> { at, hours, err, busy }
+    let hourlyAll = false;
+    const clock = (t) => new Date(t).toLocaleTimeString([], { hour: "numeric" });
+    const sameDay = (x, y) => new Date(x).toDateString() === new Date(y).toDateString();
+    const when = (t) => (sameDay(t, Date.now()) ? "" : sameDay(t, Date.now() + 864e5) ? "tomorrow " : new Date(t).toLocaleDateString([], { weekday: "short" }) + " ") + clock(t);
+    const siteAt = (id) => sitesNow.get(id) || sitesNext.get(id);
+    async function getJson(url) {
+      for (let i = 0; ; i++) {
+        try {
+          const res = await fetch(url, { headers: { Accept: "application/geo+json" } });
+          if (!res.ok) throw new Error("NWS answered " + res.status);
+          return await res.json();
+        } catch (e) { if (i >= 2) throw e; await new Promise((done) => setTimeout(done, 1200 * (i + 1))); }
+      }
+    }
+    async function loadHourly(id) {
+      const a = siteAt(id);
+      if (!a) return;
+      const h = hourly.get(id) || {};
+      hourly.set(id, h);
+      if (h.busy || (h.hours && !h.err && Date.now() - h.at < 20 * 60e3)) return;
+      h.busy = true;
+      try {
+        h.url ??= (await getJson(`https://api.weather.gov/points/${a.lat.toFixed(4)},${a.lon.toFixed(4)}`)).properties.forecastHourly;
+        const d = (await getJson(h.url)).properties;
+        h.hours = d.periods.map((x) => ({ t: Date.parse(x.startTime), end: Date.parse(x.endTime), pop: x.probabilityOfPrecipitation?.value ?? 0,
+          temp: x.temperature, wind: `${x.windDirection || ""} ${parseInt(x.windSpeed) || 0}`.trim(), sky: x.shortForecast || "" }));
+        h.issued = Date.parse(d.updateTime); h.at = Date.now(); h.err = false;
+      } catch (e) { console.error("Hourly forecast failed", e); h.err = true; }
+      h.busy = false;
+      if (id === sitePicked) drawSite();
+    }
+    // Plain-language answer from the hourly chances
+    function rainAnswer(id) {
+      const h = hourly.get(id), now = Date.now(), hrs = h?.hours?.filter((x) => x.end > now && x.t < now + 24 * 3600e3);
+      if (!hrs?.length) return null;
+      const level = (min) => {
+        const i = hrs.findIndex((x) => x.pop >= min);
+        if (i < 0) return null;
+        let j = i; while (j + 1 < hrs.length && hrs[j + 1].pop >= min) j++;
+        const peak = Math.max(...hrs.slice(i, j + 1).map((x) => x.pop));
+        return { start: hrs[i].t, now: i === 0 && hrs[i].t <= now, end: j + 1 < hrs.length ? hrs[j + 1].t : null, peak };
+      };
+      const likely = level(CONFIG.rainLikely), maybe = level(CONFIG.rainPossible), storm = hrs.find((x) => /thunder/i.test(x.sky) && x.pop >= 15);
+      const span = (x, word) => x.now ? `Rain ${word} now${x.end ? ", until about " + when(x.end) : ""}` : `Rain ${word} starting around ${when(x.start)}`;
+      const detail = (x) => `${x.peak}% at the peak.${!x.now && x.end ? ` Chance drops around ${when(x.end)}.` : ""}`;
+      const out = likely ? { cls: "likely", text: span(likely, "likely"), more: detail(likely) + (maybe && maybe.start < likely.start ? ` Some could start as early as ${when(maybe.start)}.` : "") }
+        : maybe ? { cls: "possible", text: span(maybe, "possible"), more: detail(maybe) }
+        : (() => { const top = hrs.reduce((x, y) => y.pop > x.pop ? y : x); return { cls: "", text: "No rain expected in the next 24 hours", more: top.pop ? `Highest chance is ${top.pop}%, around ${when(top.t)}.` : "0% chance every hour." }; })();
+      if (storm) out.storm = `Thunderstorms possible around ${when(storm.t)}.`;
+      return out;
+    }
+    // Radar forecast at the sites: small pictures covering every site, shared by all of them
+    const siteRadar = { init: null, frames: new Map(), busy: false, tried: 0 };
+    async function loadSiteRadar() {
+      const all = [...(sitesNow.size ? sitesNow : sitesNext).values()];
+      if (siteRadar.busy || !all.length || !hrrrInit) return;
+      const now = Date.now(), times = [...fcst.keys()].filter((t) => t > now - 5 * 60e3).sort((x, y) => x - y);
+      if (siteRadar.init !== hrrrInit) { siteRadar.init = hrrrInit; siteRadar.frames.clear(); }
+      const need = times.filter((t) => !siteRadar.frames.has(t));
+      siteRadar.times = times;
+      if (!need.length) return;
+      siteRadar.busy = true;
+      const pad = 0.12, cell = 0.02, lons = all.map((q) => q.lon), lats = all.map((q) => q.lat), init = hrrrInit;
+      const box = { x0: Math.min(...lons) - pad, y0: Math.min(...lats) - pad, x1: Math.max(...lons) + pad, y1: Math.max(...lats) + pad };
+      box.w = Math.ceil((box.x1 - box.x0) / cell); box.h = Math.ceil((box.y1 - box.y0) / cell);
+      const cv = document.createElement("canvas"); cv.width = box.w; cv.height = box.h;
+      const c2 = cv.getContext("2d", { willReadFrequently: true });
+      const one = async (t) => {
+        try {
+          const res = await esriRequest(CONFIG.hrrrWmsUrl, { responseType: "image", query: {
+            service: "WMS", version: "1.1.1", request: "GetMap", layers: "refd_" + String(fcst.get(t)).padStart(4, "0"), styles: "", srs: "EPSG:4326",
+            bbox: `${box.x0},${box.y0},${box.x1},${box.y1}`, width: box.w, height: box.h, format: "image/png", transparent: "true", run: init } });
+          if (init !== siteRadar.init) return;
+          c2.clearRect(0, 0, box.w, box.h); c2.drawImage(res.data, 0, 0, box.w, box.h);
+          siteRadar.frames.set(t, { box, px: c2.getImageData(0, 0, box.w, box.h).data });
+        } catch (e) { console.warn("Radar forecast frame skipped", e); }
+      };
+      while (need.length) await Promise.all(need.splice(0, 4).map(one));
+      siteRadar.busy = false;
+      drawSite();
+    }
+    function radarAnswer(id) {
+      const a = siteAt(id), now = Date.now(), times = (siteRadar.times || []).filter((t) => t > now - 5 * 60e3), got = times.filter((t) => siteRadar.frames.has(t));
+      if (!a || !got.length || got.length < times.length * 0.7) return null;
+      const reach = CONFIG.radarNearMiles / 69, kx = Math.cos(a.lat * Math.PI / 180);
+      for (const t of got) {
+        const { box, px } = siteRadar.frames.get(t);
+        for (let row = 0; row < box.h; row++) for (let col = 0; col < box.w; col++) {
+          const i = (row * box.w + col) * 4;
+          if (px[i + 3] < 60) continue;
+          const lon = box.x0 + (col + .5) / box.w * (box.x1 - box.x0), lat = box.y1 - (row + .5) / box.h * (box.y1 - box.y0);
+          if (Math.hypot((lon - a.lon) * kx, lat - a.lat) > reach) continue;
+          if ((colorToDbz(px[i], px[i + 1], px[i + 2]) ?? 0) >= CONFIG.radarRainDbz)
+            return `Radar forecast: rain within ${CONFIG.radarNearMiles} miles about ${new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.`;
+        }
+      }
+      return `Radar forecast: none within ${CONFIG.radarNearMiles} miles through ${new Date(got[got.length - 1]).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.`;
+    }
+    function drawHourly(body) {
+      const h = hourly.get(sitePicked), ans = rainAnswer(sitePicked), radar = radarAnswer(sitePicked);
+      if (!ans) {
+        body.append(node("p", h?.err ? "The NWS hourly forecast could not be loaded. It will try again in a few minutes." : "Loading the hourly forecast\u2026", h?.err ? "warn" : ""));
+        if (radar) body.append(node("p", radar));
+        return;
+      }
+      const top = node("div", undefined, "rainline " + ans.cls);
+      top.append(node("b", ans.text), node("span", ans.more));
+      if (ans.storm) top.append(node("span", ans.storm, "storm"));
+      if (radar) top.append(node("span", radar));
+      body.append(top);
+      const now = Date.now(), t = node("table", undefined, "hours");
+      let day = new Date(now).toDateString();
+      for (const x of h.hours.filter((q) => q.end > now).slice(0, hourlyAll ? 48 : 12)) {
+        const d = new Date(x.t).toDateString();
+        if (d !== day) { day = d; const tr = node("tr", undefined, "day"), td = node("td", new Date(x.t).toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" })); td.colSpan = 5; tr.append(td); t.append(tr); }
+        const tr = node("tr"), bar = node("div", undefined, "bar"), fill = node("i", undefined, x.pop >= CONFIG.rainLikely ? "likely" : ""), cell = node("td");
+        fill.style.width = x.pop + "%"; bar.append(fill); cell.append(bar);
+        tr.title = x.sky;
+        tr.append(node("td", x.t <= now ? "Now" : clock(x.t)), cell, node("td", x.pop + "%", "pct" + (/thunder/i.test(x.sky) && x.pop >= 15 ? " storm" : x.pop >= CONFIG.rainPossible ? " wet" : "")), node("td", deg(x.temp), "t"), node("td", x.wind, "w"));
+        t.append(tr);
+      }
+      const more = node("button", hourlyAll ? "Show 12 hours" : "Show 48 hours", "more");
+      more.onclick = () => { hourlyAll = !hourlyAll; drawSite(); };
+      body.append(t, more, node("p", `Chance of rain, temperature, wind (mph). National Weather Service, updated ${new Date(h.issued).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}. Radar forecast is NOAA HRRR.${h.err ? " Could not refresh just now; showing the last copy." : ""}`));
     }
 
     // ---- National Weather Service: daily forecast and fire weather, by county ----
@@ -1833,12 +2005,17 @@ require([
     const inch = (v) => v == null ? "\u2013" : Number(v).toFixed(2) + '"', deg = (v) => v == null ? "\u2013" : Math.round(v) + "\u00b0";
     function drawSite() {
       const body = el("siteBody"), a = sitesNow.get(sitePicked), f = sitesNext.get(sitePicked);
-      el("siteSum").replaceChildren(node("b", a ? deg(a.temp_now_f) : ""), node("span", !a ? "Weather and forecasts"
-        : `${a.scgc_id} \u00b7 wind ${a.wind_mph == null ? "\u2013" : `${a.wind_dir || ""} ${Math.round(a.wind_mph)}`} \u00b7 rain today ${inch(a.rain_today_in)}`));
+      const sumText = node("span");
+      el("siteSum").replaceChildren(node("b", a ? deg(a.temp_now_f) : ""), sumText);
+      const ans = rainAnswer(sitePicked);
+      if (ans) sumText.append(node("em", ans.text, ans.cls));
+      sumText.append(!a ? "Weather and forecasts"
+        : `${a.scgc_id} \u00b7 wind ${a.wind_mph == null ? "\u2013" : `${a.wind_dir || ""} ${Math.round(a.wind_mph)}`} \u00b7 rain today ${inch(a.rain_today_in)}`);
       body.replaceChildren();
       const byCounty = siteTab === "nws" || siteTab === "fire";
       el("sitePick").hidden = byCounty; el("countyPick").hidden = !byCounty;
       if (byCounty) return drawNws(body);
+      if (siteTab === "hourly") return drawHourly(body);
       const table = node("table"), row = (...cells) => { const tr = node("tr"); tr.append(...cells); table.append(tr); };
       if (siteTab === "now") {
         if (!a) return void body.append(node("p", siteErr.now ? "Site weather could not be loaded. Check that the layer is shared with you." : "No current weather for this site.", "warn"));
@@ -1863,6 +2040,8 @@ require([
     }
     function pickSite(id, fly) {
       sitePicked = id; el("sitePick").value = id; setSiteOpen(true);
+      try { localStorage.setItem("scgcSite", id); } catch (e) {}
+      loadHourly(id);
       if (siteTab === "nws" || siteTab === "fire") document.querySelector('#siteTabs [data-tab="now"]').click(); else drawSite();
       const a = sitesNow.get(id) || sitesNext.get(id);
       if (fly && a) view.goTo({ center: [a.lon, a.lat], tilt: view.camera.tilt, heading: view.camera.heading }).catch(() => {});
@@ -1893,8 +2072,10 @@ require([
       const hit = all.reduce((x, y) => Math.hypot(y.lon - lon, y.lat - lat) < Math.hypot(x.lon - lon, x.lat - lat) ? y : x);
       pickSite(String(hit.scgc_id), false);
     });
-    loadSites(); loadNws();
-    setInterval(() => { loadSites(); loadNws(); }, CONFIG.refreshMinutes * 60e3);
+    const loadRain = () => { if (sitePicked) loadHourly(sitePicked); return loadSiteRadar(); };
+    if (PHONE) el("siteTabs").querySelector('[data-tab="hourly"]').click();     // crews ask about rain first
+    loadSites().then(loadRain); loadNws();
+    setInterval(() => { loadSites().then(loadRain); loadNws(); }, CONFIG.refreshMinutes * 60e3);
 
     // ---------- Collapse buttons ----------
     const setRadarOpen = (open) => {
@@ -1946,7 +2127,7 @@ require([
         const now = Math.max(0, frames.indexOf(latestObs)) / Math.max(1, frames.length - 1) * 100;
         range.style.setProperty("--now", now + "%");
         ends[0].textContent = hour(frames[0]); ends[2].textContent = hour(frames[frames.length - 1]);
-        ends[1].textContent = "Now"; ends[1].style.left = `calc(${now}% - 12px)`;
+        ends[1].textContent = now > 12 && now < 82 ? "Now" : ""; ends[1].style.left = `calc(${now}% - 12px)`;
       };
       range.oninput = () => {
         if (playing()) slider.stop();
@@ -1958,6 +2139,42 @@ require([
         btn.innerHTML = playing() ? "&#10074;&#10074;" : "&#9654;";
         btn.setAttribute("aria-label", playing() ? "Pause" : "Play");
       });
+      // Tilt buttons: tap for a step, hold to keep going. The middle one flips between 3D and straight down.
+      // The spot and zoom are remembered until the map is moved by hand, so tilting never creeps in or out.
+      let anchor = null;
+      reactiveUtils.when(() => view.interacting, () => { anchor = null; });
+      const tiltTo = (tilt, options) => {
+        anchor ??= { target: view.center.clone(), scale: view.scale };
+        return view.goTo({ ...anchor, heading: view.camera.heading, tilt }, options).catch(() => {});
+      };
+      const holdTilt = (id, dir) => {
+        const b = el(id);
+        let on = false, busy = false;
+        const run = async () => {
+          if (busy) return;
+          busy = true;
+          let tilt = view.camera.tilt, last = performance.now();
+          const first = Math.max(0, Math.min(80, tilt + dir * 7));
+          await tiltTo(first, { duration: 180 });
+          tilt = first; last = performance.now();
+          while (on) {
+            await new Promise((done) => requestAnimationFrame(done));
+            const t = performance.now();
+            tilt = Math.max(0, Math.min(80, tilt + dir * 30 * Math.min(0.2, (t - last) / 1000)));   // 30 degrees a second
+            last = t;
+            await tiltTo(tilt, { animate: false });
+          }
+          busy = false;
+        };
+        b.onpointerdown = (e) => { e.preventDefault(); if (on) return; on = true; b.setPointerCapture?.(e.pointerId); run(); };
+        b.onpointerup = b.onpointercancel = b.onlostpointercapture = () => { on = false; };
+        b.oncontextmenu = (e) => e.preventDefault();
+      };
+      holdTilt("tiltMore", 1);
+      holdTilt("tiltLess", -1);
+      el("tiltFlip").onclick = () => tiltTo(view.camera.tilt > 15 ? 0 : 65, { duration: 900 });
+      reactiveUtils.watch(() => view.camera?.tilt > 15, (tilted) => { el("tiltFlip").textContent = tilted ? "2D" : "3D"; }, { initial: true });
+
       el("moreBtn").onclick = () => {
         const open = el("panel").classList.toggle("open");
         el("moreBtn").textContent = open ? "Close" : "Layers";
